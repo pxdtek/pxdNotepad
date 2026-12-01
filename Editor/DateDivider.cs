@@ -36,7 +36,8 @@ public sealed class DateDivider : Grid
     public string Label => Date.ToDateTime(TimeOnly.MinValue).ToString("D", CultureInfo.CurrentCulture);
 
     /// <summary>What search sees: the written-out date and the ISO one (so 2026-11-15 finds it too).</summary>
-    public string SearchText => Label + " " + Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+    public string SearchText => SearchOf(Date);
+    public static string SearchOf(DateOnly day) => day.ToDateTime(TimeOnly.MinValue).ToString("D", CultureInfo.CurrentCulture) + " " + day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
     private static Rectangle Line()
     {

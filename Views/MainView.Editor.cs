@@ -110,15 +110,17 @@ public partial class MainView
         // The editor's own menu (WPF builds one whenever ContextMenu is empty, before anyone else sees the right-click)
         // is replaced: with a ContextMenu set, ours is the one that opens, rebuilt for what's under the mouse each time.
         Editor.ContextMenu = new ContextMenu();
-        Editor.ContextMenuOpening += (_, _) =>
+        Editor.ContextMenuOpening += (_, e) =>
         {
-            var menu = Links.At(Mouse.GetPosition(Editor)) is { } hit ? LinkMenu(hit.Link) : EditMenu();
+            var menu = (e.OriginalSource as LinkChip ?? Mouse.DirectlyOver as LinkChip) is { } chip ? LinkMenu(chip.Link, chip)
+                : Links.At(Mouse.GetPosition(Editor)) is { } hit ? LinkMenu(hit.Link) : EditMenu();
             menu.PlacementTarget = Editor;
             Editor.ContextMenu = menu;
         };
 
         Editor.TextChanged += (_, _) => { if (!_loading) MarkDirty(); };
         Editor.SelectionChanged += (_, _) => UpdateToolbar();
+        SetupShortLinks();
         // A new day's first words in a dated note get the day's line above them.
         Editor.PreviewTextInput += (_, e) => { if (e.Text.Length > 0 && !char.IsControl(e.Text[0])) EnsureTodayDivider(); };
         Editor.PreviewKeyDown += (_, e) =>
@@ -341,6 +343,14 @@ public partial class MainView
         {
             for (var p = Editor.Document.ContentStart; p is not null && p.CompareTo(Editor.Document.ContentEnd) < 0; p = p.GetNextContextPosition(LogicalDirection.Forward))
             {
+                if (p.GetPointerContext(LogicalDirection.Forward) == TextPointerContext.EmbeddedElement
+                    && p.GetAdjacentElement(LogicalDirection.Forward) is LinkChip chip && chip.Url.Contains(t, StringComparison.OrdinalIgnoreCase) && p.GetPositionAtOffset(1) is { } after)
+                {
+                    Editor.Selection.Select(p, after);   // it's in a shortened link: that's selected
+                    var cr = p.GetCharacterRect(LogicalDirection.Forward);
+                    if (!cr.IsEmpty) Editor.ScrollToVerticalOffset(Math.Max(0, Editor.VerticalOffset + cr.Top - Editor.ActualHeight / 3));
+                    return;
+                }
                 if (p.GetPointerContext(LogicalDirection.Forward) != TextPointerContext.Text) continue;
                 var run = p.GetTextInRun(LogicalDirection.Forward);
                 var at = run.IndexOf(t, StringComparison.OrdinalIgnoreCase);
@@ -402,6 +412,7 @@ public partial class MainView
             "M1.5,3 L14.5,3 L14.5,15 L1.5,15 Z M1.5,6.5 L14.5,6.5 M4.5,1 L4.5,4.5 M11.5,1 L11.5,4.5 M4,10.5 L12,10.5", ToggleDaily);
         var clear = ToolButton("Clear formatting", "M3,3 L12,3 M7.5,3 L5.5,13 M9.5,9 L14,13.5 M14,9 L9.5,13.5", () =>
         {
+            LengthenSelection();
             Editor.Selection.ClearAllProperties();
             MarkDirty();
         });
@@ -555,9 +566,13 @@ public partial class MainView
         return border;
     }
 
+    internal bool HasUnsaved => _dirty;
+    internal void ApplyFormat(DependencyProperty prop, object? value) => Apply(prop, value);
+
     private void Apply(DependencyProperty prop, object? value)
     {
         if (Editor.IsReadOnly) return;
+        LengthenSelection();
         Editor.Selection.ApplyPropertyValue(prop, value);
         MarkDirty();
         UpdateToolbar();
@@ -606,7 +621,7 @@ public partial class MainView
         if (!_daily || _openId is null || Editor.IsReadOnly) return false;
         var today = DateOnly.FromDateTime(DateTime.Now);
         var doc = Editor.Document;
-        if (doc.Blocks.Any(b => b is BlockUIContainer { Child: DateDivider d } && d.Date == today)) return false;
+        if (doc.Blocks.Any(b => b is BlockUIContainer d && Embedded.DateOf(d) == today)) return false;
         if (!Editor.Selection.IsEmpty) return false;
         var caret = Editor.CaretPosition;
         // The top-level block the caret is in (a paragraph, or the list it's inside).
@@ -620,7 +635,7 @@ public partial class MainView
         Editor.BeginChange();
         try
         {
-            var line = new BlockUIContainer(new DateDivider(today));
+            var line = Embedded.Divider(today);
             if (empty)
             {
                 doc.Blocks.InsertBefore(block, line);
@@ -727,7 +742,7 @@ public partial class MainView
         {
             if (!Editor.Selection.IsEmpty) Editor.Selection.Text = "";
             var pos = Editor.CaretPosition.GetInsertionPosition(LogicalDirection.Forward);
-            var c = new InlineUIContainer(new ImageBox(id, width), pos) { BaselineAlignment = BaselineAlignment.Bottom };
+            var c = Embedded.Image(new ImageBox(id, width), pos);
             Editor.CaretPosition = c.ElementEnd;
             return c;
         }
@@ -829,6 +844,7 @@ public partial class MainView
         bool anyBlurred = false, anyClear = false;
         for (var p = range.Start; p is not null && p.CompareTo(range.End) < 0; p = p.GetNextContextPosition(LogicalDirection.Forward))
         {
+            if (p.GetAdjacentElement(LogicalDirection.Forward) is LinkChip) anyClear = true;
             if (p.GetPointerContext(LogicalDirection.Forward) != TextPointerContext.Text || p.Parent is not Run r) continue;
             if (DocSerializer.IsBlurred(r)) anyBlurred = true;
             else anyClear = true;
@@ -841,6 +857,7 @@ public partial class MainView
     {
         if (_file is not null) return;   // a .txt can't keep it
         if (Editor.IsReadOnly || BlurTarget() is not { } range || range.IsEmpty) return;
+        range = LengthenIn(range);   // a shortened link in it is blurred as the text it is
         range.ApplyPropertyValue(TextElement.BackgroundProperty, on ? DocSerializer.BlurBrush : null);
         Index.Invalidate();
         MarkDirty();
@@ -909,7 +926,7 @@ public partial class MainView
         }
     }
 
-    internal ContextMenu LinkMenu(FoundLink l)
+    internal ContextMenu LinkMenu(FoundLink l, LinkChip? chip = null)
     {
         var m = new ContextMenu();
         void Item(string text, Action a)
@@ -920,6 +937,7 @@ public partial class MainView
         }
         Item(l.Kind switch { LinkKind.Phone => $"Call {l.Text}…", LinkKind.Email => $"Email {l.Text}", _ => "Open link" }, () => OpenLink(l));
         Item(l.Kind switch { LinkKind.Phone => "Copy number", LinkKind.Email => "Copy address", _ => "Copy link" }, () => { try { Clipboard.SetText(l.Text); } catch { /* busy */ } });
+        if (chip is not null && !Editor.IsReadOnly) Item("Edit link", () => EditChip(chip));
         m.Items.Add(new Separator());
         foreach (var cmd in new[] { ApplicationCommands.Cut, ApplicationCommands.Copy, ApplicationCommands.Paste })
             m.Items.Add(new MenuItem { Header = cmd.Text, Command = cmd, CommandTarget = Editor });
@@ -941,6 +959,10 @@ public partial class MainView
                 MarkDirty();
             }
         }
+        else if (e.Command == EditingCommands.ToggleBold || e.Command == EditingCommands.ToggleItalic || e.Command == EditingCommands.ToggleUnderline
+                 || e.Command == EditingCommands.IncreaseFontSize || e.Command == EditingCommands.DecreaseFontSize
+                 || e.Command == EditingCommands.ToggleSubscript || e.Command == EditingCommands.ToggleSuperscript)
+            LengthenSelection();
         else if (e.Command == ApplicationCommands.Paste)
         {
             if (Editor.IsReadOnly) { e.Handled = true; return; }
@@ -953,22 +975,9 @@ public partial class MainView
     public void CopySelection()
     {
         var sel = Editor.Selection;
-        var data = new DataObject();
-        data.SetText(sel.Text);
-        data.SetData(DocSerializer.ClipboardFormat, DocSerializer.Write(Editor.Document, null, out _, sel.Start, sel.End));
-        try
-        {
-            using var ms = new MemoryStream();
-            sel.Save(ms, DataFormats.Rtf);
-            data.SetData(DataFormats.Rtf, System.Text.Encoding.UTF8.GetString(ms.ToArray()));
-        }
-        catch
-        {
-            /* plain text and our own copy still go */
-        }
+        var data = SelectionData();
         // Just one picture selected: other programs get the picture too.
-        var start = sel.Start.GetNextContextPosition(LogicalDirection.Forward);
-        if (sel.Start.GetAdjacentElement(LogicalDirection.Forward) is InlineUIContainer { Child: ImageBox box } && sel.Text.Trim().Length == 0 && _images.Bitmap(box.ImageId) is { } bmp)
+        if (sel.Start.GetAdjacentElement(LogicalDirection.Forward) is InlineUIContainer single && Embedded.ImageIn(single) is { } box && sel.Text.Trim().Length == 0 && _images.Bitmap(box.ImageId) is { } bmp)
             data.SetImage(bmp);
         try
         {
@@ -978,6 +987,38 @@ public partial class MainView
         {
             /* clipboard busy */
         }
+    }
+
+    /// <summary>What copying the selection gives: every link whole, shortened on screen or not.</summary>
+    internal DataObject SelectionData()
+    {
+        var sel = Editor.Selection;
+        var data = new DataObject();
+        var json = DocSerializer.Write(Editor.Document, null, out _, sel.Start, sel.End);
+        data.SetData(DocSerializer.ClipboardFormat, json);
+        TextRange shown = sel;
+        var text = sel.Text;
+        if (LinkShortener.Chips(Editor.Document, sel.Start, sel.End).Count > 0)
+        {
+            // WPF leaves bubbles out of what it copies: copy from the same words with the links written out.
+            var whole = NewDocument();
+            DocSerializer.Read(whole, json);
+            shown = new TextRange(whole.ContentStart, whole.ContentEnd);
+            text = shown.Text;
+            if (text.EndsWith("\r\n", StringComparison.Ordinal) && !sel.Text.EndsWith("\r\n", StringComparison.Ordinal)) text = text[..^2];
+        }
+        data.SetText(text);
+        try
+        {
+            using var ms = new MemoryStream();
+            shown.Save(ms, DataFormats.Rtf);
+            data.SetData(DataFormats.Rtf, System.Text.Encoding.UTF8.GetString(ms.ToArray()));
+        }
+        catch
+        {
+            /* plain text and our own copy still go */
+        }
+        return data;
     }
 
     /// <summary>Pastes the things WPF can't: our own copies, pictures and picture files. False: leave it to WPF.</summary>
@@ -1045,7 +1086,7 @@ public partial class MainView
                     {
                         var copy = _images.Duplicate(id) ?? id;
                         var w = el.TryGetProperty("w", out var ww) ? ww.GetDouble() : 0;
-                        pos = new InlineUIContainer(new ImageBox(copy, w), pos) { BaselineAlignment = BaselineAlignment.Bottom }.ElementEnd;
+                        pos = Embedded.Image(new ImageBox(copy, w), pos).ElementEnd;
                     }
                 }
             }
@@ -1086,10 +1127,15 @@ public partial class MainView
         {
             var id = _images.Import(bmp);
             var width = double.IsNaN(w) || w <= 0 ? Math.Min(bmp.PixelWidth, 640) : w;
-            if (container is InlineUIContainer ic) ic.Child = new ImageBox(id, width);
+            if (container is InlineUIContainer ic)
+            {
+                var box = new ImageBox(id, width);
+                ic.Child = box;
+                ic.Tag = box.Keep;
+            }
             else if (container is BlockUIContainer bc)
             {
-                var para = new Paragraph(new InlineUIContainer(new ImageBox(id, width)) { BaselineAlignment = BaselineAlignment.Bottom });
+                var para = new Paragraph(Embedded.Image(new ImageBox(id, width)));
                 if (bc.Parent is FlowDocument fd) fd.Blocks.InsertAfter(bc, para);
                 else if (bc.Parent is Section sec) sec.Blocks.InsertAfter(bc, para);
                 else if (bc.Parent is ListItem li) li.Blocks.InsertAfter(bc, para);

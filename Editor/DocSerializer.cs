@@ -107,14 +107,14 @@ public static class DocSerializer
                             foreach (var cell in row.Cells)
                                 WriteBlocks(w, cell.Blocks, c);
                     break;
-                case BlockUIContainer { Child: DateDivider dd }:
+                case BlockUIContainer u when Embedded.DateOf(u) is { } day:
                     w.WriteStartObject();
-                    w.WriteString("d", dd.Date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
+                    w.WriteString("d", day.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
                     w.WriteEndObject();
-                    c.Plain.Append(dd.SearchText).Append('\n');
+                    c.Plain.Append(DateDivider.SearchOf(day)).Append('\n');
                     break;
                 case BlockUIContainer u:
-                    if (ImageOf(u.Child, c) is { } img)
+                    if (ImageOf(u.Child, u.Tag, c) is { } img)
                     {
                         w.WriteStartObject();
                         w.WriteStartArray("p");
@@ -166,7 +166,8 @@ public static class DocSerializer
                 case InlineUIContainer u:
                     if (c.From is not null && u.ElementStart.CompareTo(c.From) < 0) break;
                     if (c.To is not null && u.ElementEnd.CompareTo(c.To) > 0) break;
-                    if (ImageOf(u.Child, c) is { } img)
+                    if (LinkShortener.Url(u) is { } url) WriteText(w, u, url, c);   // a shortened link is its whole address
+                    else if (ImageOf(u.Child, u.Tag, c) is { } img)
                     {
                         WriteImage(w, img.Id, img.Width);
                         c.Plain.Append(' ');
@@ -176,9 +177,10 @@ public static class DocSerializer
         }
     }
 
-    private static (string Id, double Width)? ImageOf(UIElement? child, Ctx c)
+    private static (string Id, double Width)? ImageOf(UIElement? child, object? tag, Ctx c)
     {
         if (child is ImageBox ib) return (ib.ImageId, ib.DisplayWidth);
+        if (tag is ImageKeep keep) return (keep.Id, keep.Width);   // deleted and brought back by Undo: WPF keeps only this
         // A picture pasted from another program (Word, a web page): taken into the store.
         if (child is Image { Source: BitmapSource bmp } im && c.Store is not null)
             return (c.Store.Import(bmp), double.IsNaN(im.Width) ? Math.Min(bmp.PixelWidth, 640) : im.Width);
@@ -205,6 +207,11 @@ public static class DocSerializer
             if (b <= a) return;
             text = text.Substring(a, b - a);
         }
+        WriteText(w, r, text, c);
+    }
+
+    private static void WriteText(Utf8JsonWriter w, Inline r, string text, Ctx c)
+    {
         if (text.Length == 0) return;
         var blurred = IsBlurred(r);
         c.Plain.Append(blurred ? Masked : text);
@@ -416,7 +423,7 @@ public static class DocSerializer
             }
             else if (b.TryGetProperty("d", out var d) && DateOnly.TryParseExact(d.GetString(), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var day))
             {
-                into.Add(new BlockUIContainer(new DateDivider(day)));
+                into.Add(Embedded.Divider(day));
             }
             else if (b.TryGetProperty("l", out var l))
             {
@@ -455,7 +462,7 @@ public static class DocSerializer
         if (i.TryGetProperty("img", out var img) && img.GetString() is { Length: > 0 } id)
         {
             var w = i.TryGetProperty("w", out var ww) ? ww.GetDouble() : 0;
-            return new InlineUIContainer(new ImageBox(imageId?.Invoke(id) ?? id, w)) { BaselineAlignment = BaselineAlignment.Bottom };
+            return Embedded.Image(new ImageBox(imageId?.Invoke(id) ?? id, w));
         }
         return null;
     }

@@ -82,7 +82,7 @@ public sealed class DocIndex
                         foreach (var r in g.Rows)
                             foreach (var c in r.Cells) Collect(c.Blocks);
                     break;
-                case BlockUIContainer { Child: DateDivider }:
+                case BlockUIContainer d when Embedded.DateOf(d) is not null:
                     break;
                 case BlockUIContainer u:
                     _starts.Add(u.ContentStart);

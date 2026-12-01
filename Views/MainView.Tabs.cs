@@ -48,6 +48,7 @@ public partial class MainView
             }
         }
         _tab = 0;
+        if (_settings.ShortLinks) foreach (var t in _tabs) LinkShortener.Shorten(t.Doc);
     }
 
     /// <summary>
@@ -126,14 +127,20 @@ public partial class MainView
     public void DeleteTab(int i, bool ask = true)
     {
         if (_tabs.Count < 2 || i < 0 || i >= _tabs.Count || Editor.IsReadOnly) return;
-        var text = new TextRange(_tabs[i].Doc.ContentStart, _tabs[i].Doc.ContentEnd).Text.Trim();
-        if (ask && text.Length > 0 && !Dialogs.Confirm(Owner, "Delete tab", $"Delete the tab \"{_tabs[i].Name}\" and everything on it?", "Delete tab", danger: true))
+        if (ask && TabHasContent(i) && !Dialogs.Confirm(Owner, "Delete tab", $"Delete the tab \"{_tabs[i].Name}\" and everything on it?", "Delete tab", danger: true))
             return;
         _tabs.RemoveAt(i);
         var next = Math.Min(i, _tabs.Count - 1);
         _tab = -1;
         SwitchTab(next);
         MarkDirty();
+    }
+
+    /// <summary>Something would be lost with the tab: words, or pictures and shortened links (which aren't in its text).</summary>
+    internal bool TabHasContent(int i)
+    {
+        var all = new TextRange(_tabs[i].Doc.ContentStart, _tabs[i].Doc.ContentEnd);
+        return all.Text.Trim().Length > 0 || HasEmbedded(all);
     }
 
     public void MoveTab(int i, int by)
@@ -195,7 +202,8 @@ public partial class MainView
         if (_tabs.Count < 2) return;
         foreach (var t in terms.OrderByDescending(t => t.Length))
             for (var i = 0; i < _tabs.Count; i++)
-                if (new TextRange(_tabs[i].Doc.ContentStart, _tabs[i].Doc.ContentEnd).Text.Contains(t, StringComparison.OrdinalIgnoreCase))
+                if (new TextRange(_tabs[i].Doc.ContentStart, _tabs[i].Doc.ContentEnd).Text.Contains(t, StringComparison.OrdinalIgnoreCase)
+                    || LinkShortener.Chips(_tabs[i].Doc).Any(u => LinkShortener.Url(u)!.Contains(t, StringComparison.OrdinalIgnoreCase)))
                 {
                     SwitchTab(i);
                     return;

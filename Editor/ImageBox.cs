@@ -29,9 +29,22 @@ public sealed class ImageBox : Grid
     private double _aspect = 0.75;
     private int _natural;
 
-    public ImageBox(string imageId, double width)
+    /// <summary>What it is and how wide, kept beside it in the note (see Embedded).</summary>
+    public ImageKeep Keep { get; }
+
+    public ImageBox(string imageId, double width) : this(new ImageKeep(imageId) { Width = width }) { }
+
+    protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)
     {
-        ImageId = imageId;
+        base.OnPropertyChanged(e);
+        if (e.Property == WidthProperty && Keep is not null && Width > 0) Keep.Width = Width;
+    }
+
+    public ImageBox(ImageKeep keep)
+    {
+        Keep = keep;
+        var width = keep.Width;
+        ImageId = keep.Id;
         Background = Brushes.Transparent;
         Cursor = Cursors.Arrow;
         RenderOptions.SetBitmapScalingMode(_img, BitmapScalingMode.HighQuality);
@@ -126,7 +139,7 @@ public sealed class ImageBox : Grid
         });
         Item("Remove from note", () =>
         {
-            if (Parent is InlineUIContainer c)
+            if (Embedded.ContainerOf(this) is { } c)
             {
                 if (c.Parent is Paragraph p) p.Inlines.Remove(c);
                 else if (c.Parent is Span s) s.Inlines.Remove(c);

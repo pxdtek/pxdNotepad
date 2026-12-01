@@ -113,6 +113,53 @@ public static class Bench
         return 0;
     }
 
+    /// <summary>On a COPY of a notes file: every note must save the same words, formats and search text with its links shortened. Prints counts only.</summary>
+    private static int LinksRoundTrip(string path)
+    {
+        using var c = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=" + path + ";Pooling=False");
+        c.Open();
+        var app = new App();
+        app.InitializeComponent();
+        ImageBox.Store = new ImageStore(c);
+        int notes = 0, tabs = 0, chips = 0, bad = 0;
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT doc FROM notes WHERE purged=0";
+        using var r = cmd.ExecuteReader();
+        // adjoining pieces with the same formats are the same thing
+        static string Canon(string json)
+        {
+            var sb = new StringBuilder();
+            using var d = System.Text.Json.JsonDocument.Parse(json);
+            void Walk(System.Text.Json.JsonElement e, string key)
+            {
+                if (e.ValueKind == System.Text.Json.JsonValueKind.Array) { sb.Append('['); string? last = null; foreach (var x in e.EnumerateArray()) {
+                    if (x.ValueKind == System.Text.Json.JsonValueKind.Object && x.TryGetProperty("t", out var t)) { var look = string.Join(",", x.EnumerateObject().Where(o => o.Name != "t").Select(o => o.Name + "=" + o.Value)); if (look != last) sb.Append("{" + look + "}"); sb.Append(t.GetString()); last = look; }
+                    else { last = null; Walk(x, ""); } } sb.Append(']'); }
+                else if (e.ValueKind == System.Text.Json.JsonValueKind.Object) foreach (var o in e.EnumerateObject()) { sb.Append(o.Name + ":"); Walk(o.Value, o.Name); }
+                else sb.Append(e.ToString());
+            }
+            Walk(d.RootElement, "");
+            return sb.ToString();
+        }
+        while (r.Read())
+        {
+            notes++;
+            foreach (var (_, blocks) in DocSerializer.ReadTabs(r.GetString(0)))
+            {
+                tabs++;
+                var d = new FlowDocument();
+                foreach (var x in blocks) d.Blocks.Add(x);
+                var a1 = DocSerializer.Write(d, null, out var p1);
+                LinkShortener.Shorten(d);
+                chips += LinkShortener.Chips(d).Count;
+                var a2 = DocSerializer.Write(d, null, out var p2);
+                if (p1 != p2 || Canon(a1) != Canon(a2)) bad++;
+            }
+        }
+        Console.WriteLine($"{notes} notes, {tabs} tabs, {chips} links shortened, {bad} that don't save the same");
+        return bad;
+    }
+
     private static int JpegTest()
     {
         foreach (var (w, h) in new[] { (4000, 3000), (3000, 2000), (2600, 1800) })
@@ -143,6 +190,7 @@ public static class Bench
         if (args.Length == 2 && args[0] == "--dbstats") return DbStats(args[1]);
         if (args.Length == 2 && args[0] == "--pngtest") return PngTest(args[1]);
         if (args.Length == 2 && args[0] == "--upgrade") return Upgrade(args[1]);
+        if (args.Length == 2 && args[0] == "--links") return LinksRoundTrip(args[1]);
         if (args.Length == 1 && args[0] == "--jpegtest") return JpegTest();
         var report = args.Length > 0 ? args[0] : Path.Combine(Path.GetTempPath(), "pxdNotepad-bench.txt");
         var data = Path.Combine(Path.GetTempPath(), "pxdNotepad-bench-" + Guid.NewGuid().ToString("N")[..8]);

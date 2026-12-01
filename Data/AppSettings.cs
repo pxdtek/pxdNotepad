@@ -38,6 +38,8 @@ public sealed class AppSettings
     public bool DailyByDefault { get; set; } = true;
     /// <summary>A thin outline around blurred text, so it's easy to spot in a long note.</summary>
     public bool BlurOutline { get; set; } = true;
+    /// <summary>Web links shown as a short bubble ("icy-veins.com..."); the note keeps the whole address.</summary>
+    public bool ShortLinks { get; set; } = true;
     public string? LastNote { get; set; }
     /// <summary>The section (tab above the notes list) last shown; null is the first one.</summary>
     public string? Section { get; set; }

@@ -36,6 +36,9 @@ public static class SelfTest
         if (cond) _pass++; else _fail++;
     }
 
+    /// <summary>Reported only when it fails (for checks in a loop).</summary>
+    private static void Ok2(bool ok, string what) { if (!ok) Ok(false, what); }
+
     public static int Run(string[] args)
     {
         var outDir = args.Length > 0 ? args[0] : Path.Combine(Path.GetTempPath(), "pxdNotepad-selftest");
@@ -211,7 +214,7 @@ public static class SelfTest
         doc.Blocks.Add(center);
         doc.Blocks.Add(list);
         if (imageId is not null)
-            doc.Blocks.Add(new Paragraph(new InlineUIContainer(new ImageBox(imageId, 300))));
+            doc.Blocks.Add(new Paragraph(Embedded.Image(new ImageBox(imageId, 300))));
         doc.Blocks.Add(new Paragraph(new Run("Small last line") { FontSize = 11 }));
         return doc;
     }
@@ -289,7 +292,7 @@ public static class SelfTest
     private static void Ui(string outDir)
     {
         using var store = new NoteStore();
-        var settings = new AppSettings { LineNumbers = true, FontSize = 15 };
+        var settings = new AppSettings { LineNumbers = true, FontSize = 15, ShortLinks = false };
         var images = new ImageStore(store.Connection);
         ImageBox.Store = images;
         var img = images.Import(TestPicture(1200, 700));
@@ -815,6 +818,190 @@ public static class SelfTest
             view.OpenNote(id, []);
             Pump(100);
             Ok(view.Sections.Count == 1, "one section again");
+        }
+
+        // Web links shown short, in a bubble. Only shown: what's saved, searched and copied is the whole address.
+        {
+            foreach (var (url, want) in new[]
+            {
+                ("https://www.icy-veins.com/wow-forever/retribution-paladin-melee-dps-pve-spec-builds-talents", "icy-veins.com..."),
+                ("https://www.icy-veins.com", "icy-veins.com"), ("https://icy-veins.com/", "icy-veins.com"), ("www.icy-veins.com", "icy-veins.com"), ("www.icy-veins.com/wow", "icy-veins.com..."),
+                ("https://example.com?q=1", "example.com..."), ("https://example.com/#top", "example.com..."), ("http://docs.example.co.uk/a", "docs.example.co.uk..."),
+                ("http://192.0.2.7:8080/x", "192.0.2.7:8080..."), ("https://bank.com@evil.example/login", "evil.example..."),
+            })
+                Ok(LinkChip.Short(url) == want, $"{url} shows as {LinkChip.Short(url)}");
+            const string Long = "https://www.icy-veins.com/wow-forever/retribution-paladin-melee-dps-pve-spec-builds-talents";
+            const string Site = "https://www.icy-veins.com";
+            var linkJson = "{\"v\":1,\"b\":[{\"p\":[{\"t\":\"Guide: " + Long + " and " + Site + ", call (555) 123-4567.\"}]},"
+                + "{\"p\":[{\"t\":\"" + Long + "\",\"z\":24,\"w\":700,\"c\":\"#FF3B30\"}]},{\"l\":\"disc\",\"i\":[[{\"p\":[{\"t\":\"in a list " + Site + "/x\"}]}]]},"
+                + "{\"p\":[{\"t\":\"secret \"},{\"t\":\"" + Site + "/token\",\"x\":1}]}]}";
+            var noteL = store.NewNote(null, "Links", linkJson, "x");
+            static string Words(string j) { var d = new FlowDocument(); DocSerializer.Read(d, j); return new TextRange(d.ContentStart, d.ContentEnd).Text; }
+            List<InlineUIContainer> Chips() => LinkShortener.Chips(view.Editor.Document);
+            string Labels() => string.Join(" | ", Chips().Select(u => Embedded.Chip(u)?.Label ?? "LOST"));
+            string Saved() => DocSerializer.Write(view.Editor.Document, null, out _);
+            var wantWords = Words(linkJson);
+            settings.ShortLinks = true;   // (off for the tests before: they look at links as text)
+            view.OpenNote(noteL, []);
+            Pump(200);
+            Ok(Labels() == "icy-veins.com... | icy-veins.com | icy-veins.com... | icy-veins.com...", $"a note opens with its links short ({Labels()})");
+            Ok(Words(Saved()) == wantWords, "what's saved is every whole address, word for word");
+            Ok(Saved().Contains("\"z\":24,\"w\":700,\"c\":\"#FF3B30\"") && Saved().Contains("\"x\":1"), "with its formatting, and the blurred one still blurred text (never a bubble)");
+            Ok(!view.HasUnsaved, "showing links short doesn't count as editing the note");
+            var chip0 = (LinkChip)Chips()[0].Child;
+            Ok(chip0.ActualWidth > 60 && chip0.ActualWidth < 220 && chip0.ActualHeight > 8, $"the bubble is as wide as its words ({chip0.ActualWidth:0} x {chip0.ActualHeight:0})");
+            Shot(border, Path.Combine(outDir, "links-short.png"));
+            var hitAt = chip0.TranslatePoint(new Point(chip0.ActualWidth / 2, chip0.ActualHeight / 2), border);
+            Ok(VisualTreeHelper.HitTest(border, hitAt)?.VisualHit == chip0 && chip0.IsEnabled && chip0.Cursor == System.Windows.Input.Cursors.Hand, "the mouse reaches the bubble (hand cursor, clickable)");
+            Ok(chip0.Link.Target == Long && view.LinkMenu(chip0.Link, chip0).Items.OfType<MenuItem>().Select(i => i.Header).Take(3).SequenceEqual(["Open link", "Copy link", "Edit link"]), "it opens the whole address; right-click: open, copy, edit");
+            // text around a bubble sits on the same line at the same height
+            var firstPara = (Paragraph)view.Editor.Document.Blocks.FirstBlock;
+            var wordTop = firstPara.ContentStart.GetInsertionPosition(LogicalDirection.Forward).GetCharacterRect(LogicalDirection.Forward);
+            var chipTop = chip0.TranslatePoint(new Point(), view.Editor).Y;
+            Ok(Math.Abs(chipTop - wordTop.Top) < 2 && Math.Abs(chip0.ActualHeight - wordTop.Height) < 2, $"it lines up with the words beside it and doesn't make the line taller ({chipTop - wordTop.Top:0.0}, {chip0.ActualHeight - wordTop.Height:0.0})");
+            // copying
+            view.Editor.SelectAll();
+            var data = view.SelectionData();
+            var copied = (string)data.GetData(DataFormats.UnicodeText);
+            Ok(copied.Contains("Guide: " + Long + " and " + Site + ", call") && copied.Split("icy-veins.com").Length == 6, "copied as text: whole addresses");
+            Ok(((string)data.GetData(DataFormats.Rtf)).Contains("retribution-paladin"), "copied as rich text: whole addresses");
+            view.Editor.Selection.Select(Chips()[0].ElementStart, Chips()[0].ElementEnd);
+            Ok(((string)view.SelectionData().GetData(DataFormats.UnicodeText)).Trim() == Long, "copying just a bubble gives its address");
+            view.Editor.Selection.Select(firstPara.ContentStart, firstPara.ContentStart.GetInsertionPosition(LogicalDirection.Forward).GetPositionAtOffset(5)!);
+            Ok((string)view.SelectionData().GetData(DataFormats.UnicodeText) == "Guide", "copying words without a link is as before");
+            // search: the note's found by the address, and the bubble is selected
+            view.OpenNote(noteL, ["retribution"]);
+            Pump(250);
+            Ok(!view.Editor.Selection.IsEmpty && LinkShortener.Chips(view.Editor.Document, view.Editor.Selection.Start, view.Editor.Selection.End).Count == 1, "a search that matched inside an address shows its bubble selected");
+            // typing
+            view.OpenNote(store.NewNote(null, "Typing links", "", ""), []);
+            var typing = view.OpenNoteId!;
+            Pump(100);
+            view.Editor.CaretPosition.InsertTextInRun("see https://www.example.com/page/one");
+            view.Editor.CaretPosition = view.Editor.Document.ContentEnd.GetInsertionPosition(LogicalDirection.Backward);
+            view.ShortenTyped();
+            Ok(Chips().Count == 0, "a link still being typed is left alone");
+            view.Editor.CaretPosition.InsertTextInRun(" now");
+            view.Editor.CaretPosition = view.Editor.Document.ContentEnd.GetInsertionPosition(LogicalDirection.Backward);
+            Pump(600);
+            Ok(Labels() == "example.com..." && Words(Saved()).Trim() == "see https://www.example.com/page/one now", $"and goes short once the caret has moved on ({Labels()})");
+            Ok(view.HasUnsaved, "(typing it did count)");
+            // Ctrl+click: the address, to edit, until the caret leaves it
+            view.EditChip((LinkChip)Chips()[0].Child);
+            Pump(600);
+            Ok(Chips().Count == 0 && Words(Saved()).Trim() == "see https://www.example.com/page/one now", "Ctrl+click opens it up to edit, and it stays open while the caret's there");
+            view.Editor.CaretPosition.InsertTextInRun("/two");
+            view.Editor.CaretPosition = view.Editor.Document.ContentStart.GetInsertionPosition(LogicalDirection.Forward);
+            Pump(700);
+            Ok(Chips().Count == 1 && ((LinkChip)Chips()[0].Child).Url == "https://www.example.com/page/one/two", "edited, and short again after");
+            // pasting
+            view.Editor.CaretPosition = view.Editor.Document.ContentEnd.GetInsertionPosition(LogicalDirection.Backward);
+            view.InsertFragment("{\"v\":1,\"b\":[{\"p\":[{\"t\":\" pasted " + Long + " end\"}]}]}");
+            Pump(700);
+            Ok(Labels() == "example.com... | icy-veins.com...", $"a pasted link goes short too ({Labels()})");
+            // formatting over a bubble reaches the address
+            view.Editor.SelectAll();
+            view.ApplyFormat(TextElement.FontWeightProperty, FontWeights.Bold);
+            view.ApplyFormat(TextElement.FontSizeProperty, 22.0);
+            EditingCommands.ToggleItalic.Execute(null, view.Editor);
+            view.Editor.CaretPosition = view.Editor.Document.ContentStart.GetInsertionPosition(LogicalDirection.Forward);
+            Pump(700);
+            var fmt = Saved();
+            Ok(Chips().Count == 2 && fmt.Split("\"w\":700").Length == fmt.Split("\"t\":").Length && fmt.Split("\"z\":22").Length == fmt.Split("\"t\":").Length && fmt.Split("\"i\":1").Length == fmt.Split("\"t\":").Length, "bold, italic and size over a selection reach the links in it");
+            // deleting and undoing
+            var wordsBefore = Words(Saved());
+            view.Editor.SelectAll();
+            view.Editor.Selection.Text = "";
+            Ok(Chips().Count == 0 && Words(Saved()).Trim() == "", "deleting everything deletes the links");
+            view.Editor.Undo();
+            Pump(200);
+            Ok(Words(Saved()) == wordsBefore, $"Undo brings every address back ({Labels()})");
+            Ok(Chips().Count == 2 && Chips().All(u => Embedded.Chip(u) is { ActualWidth: > 20 }), "and their bubbles");
+            view.Editor.Redo();
+            Pump(100);
+            view.Editor.Undo();
+            Pump(600);
+            Ok(Words(Saved()) == wordsBefore, "Redo and Undo again, the same");
+            for (var k = 0; k < 40 && view.Editor.CanUndo; k++) { view.Editor.Undo(); Pump(20); Ok2(Words(Saved()).Contains("LOST") == false && Chips().All(u => LinkShortener.Url(u) is not null), "undo step"); }
+            for (var k = 0; k < 60 && view.Editor.CanRedo; k++) { view.Editor.Redo(); Pump(20); }
+            Pump(500);
+            Ok(Words(Saved()).Trim() == "", $"undoing everything and redoing everything ends where it was ({Words(Saved()).Trim()})");
+            view.Editor.Undo();
+            Pump(600);
+            Ok(Words(Saved()) == wordsBefore, "with the links still there to undo back to");
+            // blurring over a bubble blurs the address, whatever the selection is
+            foreach (var exact in new[] { true, false })
+            {
+                view.OpenNote(noteL, []);
+                Pump(150);
+                if (exact) view.Editor.Selection.Select(Chips()[0].ElementStart, Chips()[0].ElementEnd);
+                else view.Editor.SelectAll();
+                view.SetBlur(true);
+                Pump(700);
+                var blurred = Saved();
+                DocSerializer.Write(view.Editor.Document, null, out var plainText);
+                // (the same address is in the note twice: blurring one leaves one in the search text)
+                if (exact) Ok(plainText.Split("retribution").Length == 2 && plainText.Contains("Guide: " + DocSerializer.Masked), "blurring just a bubble blurs its whole address");
+                else Ok(Chips().Count == 0 && !plainText.Contains("icy-veins"), "blurring everything leaves no link showing, on screen or in search");
+                Ok(Words(blurred) == wantWords, "(and it's all still there underneath)");
+                view.Editor.SelectAll();
+                view.SetBlur(false);
+                Pump(700);
+                view.SaveNow();
+                store.Save(noteL, "Links", linkJson, "x");
+                view.OpenNote(id, []);
+            }
+            // the same for pictures and date lines: deleted, and brought back by Undo, they're really back
+            {
+                var picNote = store.NewNote(null, "Pictures and undo", "{\"v\":1,\"b\":[{\"p\":[{\"t\":\"before \"},{\"img\":\"" + img + "\",\"w\":222},{\"t\":\" after\"}]},{\"d\":\"2026-11-15\"},{\"p\":[{\"t\":\"end\"}]}]}", "x");
+                view.OpenNote(picNote, []);
+                Pump(200);
+                var whole = Saved();
+                Ok(whole.Contains("\"img\":\"" + img + "\",\"w\":222") && whole.Contains("2026-11-15"), "a note with a picture and a date line");
+                List<ImageBox> Pics() => [.. FindAll<ImageBox>(view.Editor.Document)];
+                Pics()[0].SetWidth(180);
+                view.Editor.SelectAll();
+                EditingCommands.ToggleBold.Execute(null, view.Editor);
+                view.Editor.Selection.Text = "";
+                Pump(50);
+                Ok(!Saved().Contains("img"), "deleting everything takes them out");
+                view.Editor.Undo();
+                Pump(250);
+                Ok(Saved().Contains("\"img\":\"" + img + "\",\"w\":180") && Saved().Contains("2026-11-15"), "Undo brings them back into what's saved, the picture at the size it was");
+                var shownAgain = LinkShortener.Paragraphs(view.Editor.Document.Blocks).SelectMany(q => q.Inlines).OfType<InlineUIContainer>().Select(Embedded.ImageIn).FirstOrDefault(x => x is not null);
+                Ok(shownAgain is { ActualWidth: > 170, ActualHeight: > 50 }, $"and back on the page ({shownAgain?.ActualWidth:0} x {shownAgain?.ActualHeight:0})");
+                Shot(border, Path.Combine(outDir, "undo-picture.png"));
+                shownAgain?.SetWidth(150);
+                view.SaveNow();
+                Ok(store.Load(picNote)!.Doc.Contains("\"w\":150"), "it can be resized and saved as before");
+                view.Editor.Redo();
+                Pump(100);
+                view.Editor.Undo();
+                Pump(200);
+                Ok(Saved().Contains("\"img\":\"" + img + "\",\"w\":150"), "and deleted and brought back again");
+                view.Editor.SelectAll();
+                Ok(view.SelectionData().GetData(DocSerializer.ClipboardFormat) is string frag && frag.Contains(img), "copying it copies the picture");
+                view.OpenNote(id, []);
+                store.Purge(picNote);
+            }
+            // a tab with nothing but a link isn't "empty"
+            view.OpenNote(noteL, []);
+            Pump(100);
+            Ok(view.TabHasContent(0), "a tab with only links or pictures counts as having something on it");
+            // off: whole again, everywhere
+            view.SetShortLinks(false);
+            Pump(300);
+            Ok(Chips().Count == 0 && view.Links.Links.Count >= 4 && Words(Saved()) == wantWords, $"turned off: whole addresses, underlined and clickable as before ({view.Links.Links.Count} links)");
+            view.SetShortLinks(true);
+            Pump(200);
+            Ok(Chips().Count == 4, "turned on again: short");
+            view.SaveNow();
+            Ok(!store.Load(noteL)!.Doc.Contains("icy-veins.com...") && Words(store.Load(noteL)!.Doc) == wantWords, "nothing short ever reaches the saved note");
+            view.OpenNote(id, []);
+            store.Purge(noteL);
+            store.Purge(typing);
+            settings.ShortLinks = false;
+            Pump(100);
         }
 
         // Where you left off: a note reopens on its tab, caret and scroll; each tab keeps its own place.
