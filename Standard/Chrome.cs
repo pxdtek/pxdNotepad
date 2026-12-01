@@ -29,7 +29,24 @@ public static class Chrome
     {
         internal Window Window = null!;
         internal Grid Grid = null!;
+        internal Grid Root = null!;
         internal readonly List<FrameworkElement> Sized = [];
+        private Border? _line;
+
+        /// <summary>A line drawn over the window's edge in a resource's color (transparent: none).</summary>
+        public void AddLine(string brush, double thickness)
+        {
+            _line = new Border { BorderThickness = new Thickness(thickness), IsHitTestVisible = false, SnapsToDevicePixels = true };
+            _line.SetResourceReference(Border.BorderBrushProperty, brush);
+            Root.Children.Add(_line);
+            Shape();
+        }
+
+        /// <summary>Follows the window's own corners: round on Windows 11, square when maximized and before that.</summary>
+        internal void Shape()
+        {
+            if (_line is not null) _line.CornerRadius = new CornerRadius(Window.WindowState != WindowState.Maximized && Environment.OSVersion.Version.Build >= 22000 ? 8 : 0);
+        }
         public TextBlock Title { get; internal set; } = null!;
         public double Height => Grid.Height;
 
@@ -123,13 +140,18 @@ public static class Chrome
 
         var frame = new Border { Child = dock, BorderThickness = new Thickness(1) };
         frame.SetResourceReference(Border.BorderBrushProperty, "TitleLine");
-        w.Content = frame;
+        // (in a grid of its own, so a line can be drawn over everything: AddLine)
+        var root = new Grid();
+        root.Children.Add(frame);
+        handle.Root = root;
+        w.Content = root;
 
         void StateChanged()
         {
             var m = w.WindowState == WindowState.Maximized;
             // A maximized WindowChrome window hangs over the screen edge by the resize frame: pad it back in.
-            frame.Margin = m ? MaximizedInset(w) : default;
+            root.Margin = m ? MaximizedInset(w) : default;
+            handle.Shape();
             frame.BorderThickness = m ? default : new Thickness(1);
             if (maxGlyph is not null) maxGlyph.Data = Geometry.Parse(m ? RestoreGlyph : MaximizeGlyph);
         }

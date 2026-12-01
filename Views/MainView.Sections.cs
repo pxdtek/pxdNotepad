@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Media;
 using pxdNotepad.Data;
 
 namespace pxdNotepad.Views;
@@ -70,6 +71,13 @@ public partial class MainView
         // gone (turned back into a folder, here or on another PC): what was in it is in the first section now
         if (_section is not null && _sections.All(s => s.Id != _section)) _section = null;
         _settings.Section = _section;
+        WearSection();
+    }
+
+    /// <summary>The window in the color of the section shown.</summary>
+    private void WearSection()
+    {
+        if (App.SetAccent(SectionColors.Worn(_section, _sections))) Blur?.InvalidateVisual();   // (it draws with the color itself)
     }
 
     /// <summary>The section a folder is in (null: the first one).</summary>
@@ -168,12 +176,15 @@ public partial class MainView
             foreach (var s in _sections)
             {
                 var label = new TextBlock { Text = s.Name, FontSize = 12.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 130 };
-                var b = new ToggleButton { Content = label, Tag = s.Id, Height = 28, Padding = new Thickness(7, 0, 7, 0), Margin = new Thickness(0, 1, 2, 1), AllowDrop = true, ToolTip = s.Name + "\nDouble-click to rename · right-click for more\nDrop a note or folder here to move it to this section" };
+                // its color, under the name whether it's shown or not
+                var line = new Border { Height = 3, CornerRadius = new CornerRadius(1.5), VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 1) };
+                var face = new Grid { Height = 26, Children = { label, line } };
+                var b = new ToggleButton { Content = face, Tag = s.Id, Height = 28, Padding = new Thickness(7, 0, 7, 0), Margin = new Thickness(0, 1, 2, 1), AllowDrop = true, ToolTip = s.Name + "\nDouble-click to rename · right-click for its color and more\nDrop a note or folder here to move it to this section" };
                 ToolTipService.SetInitialShowDelay(b, 900);
                 b.SetResourceReference(StyleProperty, "ToolToggle");
                 b.Click += (_, _) => { ShowSection(s.Id); MarkSectionTab(); };
                 b.MouseDoubleClick += (_, e) => { RenameSection(s.Id); e.Handled = true; };
-                b.ContextMenuOpening += (_, _) => b.ContextMenu = SectionMenu(s);
+                b.ContextMenuOpening += (_, _) => b.ContextMenu = SectionMenu(_sections.FirstOrDefault(x => x.Id == s.Id) ?? s);
                 b.ContextMenu = new ContextMenu();
                 b.DragOver += (_, e) =>
                 {
@@ -202,8 +213,50 @@ public partial class MainView
         foreach (var b in _sectionTabs)
         {
             b.IsChecked = (string?)b.Tag == _section;
-            ((TextBlock)b.Content).SetResourceReference(TextBlock.ForegroundProperty, b.IsChecked == true ? "Text" : "Dim");
+            var face = (Grid)b.Content;
+            ((TextBlock)face.Children[0]).SetResourceReference(TextBlock.ForegroundProperty, b.IsChecked == true ? "Text" : "Dim");
+            var line = (Border)face.Children[1];
+            line.Background = SectionColors.Worn((string?)b.Tag, _sections) is { } hex ? SectionColors.Brush(hex, App.Theme) : null;
+            line.Opacity = b.IsChecked == true ? 1 : 0.7;
         }
+    }
+
+    /// <summary>A section's colors to pick from, with the one it has checked.</summary>
+    internal MenuItem ColorMenu(Section s)
+    {
+        var menu = new MenuItem { Header = "Color" };
+        static Border Swatch(Brush fill) => new() { Width = 14, Height = 14, CornerRadius = new CornerRadius(7), Background = fill };
+        var has = s.Color;
+        foreach (var (name, hex) in SectionColors.Palette)
+        {
+            var i = new MenuItem { Header = name, Icon = Swatch(SectionColors.Brush(hex, App.Theme)), IsChecked = hex.Equals(has, StringComparison.OrdinalIgnoreCase) };
+            i.Click += (_, _) => SetSectionColor(s.Id, hex);
+            menu.Items.Add(i);
+        }
+        menu.Items.Add(new Separator());
+        var own = has.Length > 0 && SectionColors.Palette.All(p => !p.Hex.Equals(has, StringComparison.OrdinalIgnoreCase));
+        var custom = new MenuItem { Header = "Other…", IsChecked = own };
+        if (own) custom.Icon = Swatch(SectionColors.Brush(has, App.Theme));
+        custom.Click += (_, _) =>
+        {
+            ColorPicker.TryHex(SectionColors.Of(s, _sections), out var start);
+            UIElement at = _sectionTabs.FirstOrDefault(b => (string?)b.Tag == s.Id) is { } tab ? tab : SectionTabs;
+            // once the menu has closed, or the picker would close with it
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () => ColorPicker.Open(at, start, c => SetSectionColor(s.Id, Hex(c))));
+        };
+        menu.Items.Add(custom);
+        var auto = new MenuItem { Header = "Automatic", IsChecked = has.Length == 0 };
+        auto.Click += (_, _) => SetSectionColor(s.Id, "");
+        menu.Items.Add(auto);
+        return menu;
+    }
+
+    private static string Hex(Color c) => $"#{c.R:X2}{c.G:X2}{c.B:X2}";
+
+    public void SetSectionColor(string? id, string hex)
+    {
+        _store.SetSectionColor(id, hex);
+        BuildTree();
     }
 
     internal ContextMenu SectionMenu(Section s)
@@ -217,6 +270,7 @@ public partial class MainView
         }
         var at = _sections.FindIndex(x => x.Id == s.Id);
         Item("Rename…", () => RenameSection(s.Id));
+        m.Items.Add(ColorMenu(s));
         Item("Move left", () => MoveSectionTab(s.Id, -1), at > 0);
         Item("Move right", () => MoveSectionTab(s.Id, 1), at < _sections.Count - 1);
         m.Items.Add(new Separator());
@@ -237,9 +291,17 @@ public partial class MainView
     public string AddSection(string name)
     {
         var id = _store.AddSection(name);
+        GiveColor(id);
         LoadSections();
         ShowSection(id);
         return id;
+    }
+
+    /// <summary>A new section gets a color none of the others has (one that was a section before keeps the one it had).</summary>
+    private void GiveColor(string id)
+    {
+        var all = _store.Sections();
+        if (all.FirstOrDefault(s => s.Id == id) is { Color: "" }) _store.SetSectionColor(id, SectionColors.Next(id, all));
     }
 
     private void RenameSection(string? id)
@@ -276,6 +338,7 @@ public partial class MainView
     {
         SaveNow();
         _store.SetSection(id, true);
+        GiveColor(id);
         LoadSections();
         // the open note goes along when it's in there
         if (_openId is not null && SectionOf(_store.Load(_openId)?.Cat) == id) _settings.SectionNotes[id] = _openId;

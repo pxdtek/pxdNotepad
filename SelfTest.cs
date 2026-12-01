@@ -688,7 +688,7 @@ public static class SelfTest
             List<string> Names() => [.. Shown().SelectMany(r => r.Walk()).Select(x => x.Name)];
             var tabs = (WrapPanel)view.FindName("SectionTabs");
             List<System.Windows.Controls.Primitives.ToggleButton> TabsShown() => [.. tabs.Children.OfType<System.Windows.Controls.Primitives.ToggleButton>()];
-            string TabText() => string.Join("|", TabsShown().Select(b => ((TextBlock)b.Content).Text + (b.IsChecked == true ? "*" : "")));
+            string TabText() => string.Join("|", TabsShown().Select(b => ((TextBlock)((Grid)b.Content).Children[0]).Text + (b.IsChecked == true ? "*" : "")));
             view.OpenNote(id, []);
             Pump(100);
             Ok(TabText() == "Notes*" && tabs.Children.Count == 2, $"one section to start with, and a + ({TabText()})");
@@ -1358,6 +1358,121 @@ public static class SelfTest
             win.Sync.Dispose();
             win.Close();
         }
+        SectionColorTests(outDir, store, settings);
+    }
+
+    /// <summary>Each section's color: on its tab, and worn by the window while it's shown.</summary>
+    private static void SectionColorTests(string outDir, NoteStore store, AppSettings settings)
+    {
+        static Color Res(string key) => ((SolidColorBrush)Application.Current.FindResource(key)).Color;
+        var plain = Res("Accent");
+        var plainBar = Res("TitleBg");
+        var win = new MainWindow(store, settings);
+        var view = win.View;
+        var tabs = (WrapPanel)view.FindName("SectionTabs");
+        var line = (Border)((Grid)win.Content).Children[1];
+        List<Border> Lines() => [.. tabs.Children.OfType<System.Windows.Controls.Primitives.ToggleButton>().Select(b => (Border)((Grid)b.Content).Children[1])];
+        Color Edge() => ((SolidColorBrush)line.BorderBrush).Color;
+        Ok(view.Sections.Count == 1 && Edge() == Colors.Transparent && Lines()[0].Background is null && Res("Accent") == plain, "with one section the window is as it always was: no line around it, the app's own color");
+        // (made behind the window's back, as before colors: it has none of its own)
+        var personal = store.AddSection("Personal");
+        view.BuildTree();
+        var auto = SectionColors.Of(view.Sections.First(x => x.Id == personal), view.Sections);
+        Ok(view.Sections.All(x => x.Color == "") && auto == SectionColors.Palette[1].Hex && Edge() == plain, $"sections from before colors have different ones without being asked ({SectionColors.App}, {auto})");
+        Ok(Lines().Select(l => ((SolidColorBrush)l.Background!).Color).Distinct().Count() == 2, "and each tab has a line in its color, shown or not");
+        view.ShowSection(personal);
+        var orange = SectionColors.Shown(auto, App.Theme);
+        Ok(Res("Accent") == orange && Edge() == orange && Res("TitleBg") != plainBar && view.CurrentSection == personal, "showing the other: the line around the window, the title bar and the accents go to its color");
+        Ok(Res("Brand") == plain, "the sync light stays the app's color");
+        // picked from the tab's menu
+        var menu = view.SectionMenu(view.Sections.First(x => x.Id == personal));
+        var colors = menu.Items.OfType<MenuItem>().First(i => (string)i.Header == "Color");
+        var items = colors.Items.OfType<MenuItem>().ToList();
+        Ok(items.Count == SectionColors.Palette.Count + 2 && items.Single(i => i.IsChecked).Header is "Automatic", $"the tab's menu has {SectionColors.Palette.Count} colors, Other and Automatic ({items.Single(i => i.IsChecked).Header} checked)");
+        items.First(i => (string)i.Header == "Purple").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        ColorPicker.TryHex("#A98BFF", out var purple);
+        Ok(Edge() == purple && Res("Accent") == purple && store.Sections().First(x => x.Id == personal).Color == "#A98BFF", "picking one there: the window has it straight away, and it's kept");
+        Ok(((MenuItem)view.SectionMenu(view.Sections.First(x => x.Id == personal)).Items[1]).Items.OfType<MenuItem>().Single(i => i.IsChecked).Header is "Purple", "and it's the one checked");
+        Ok(store.Categories().Count(c => c.Section) == 1 && store.Categories().All(c => c.Name != "#A98BFF"), "the color isn't a folder anywhere");
+        view.ShowSection(null);
+        Ok(Edge() == plain && Res("Accent") == plain, "back in the first section it's the app's color again");
+        view.SetSectionColor(null, "#4CC66A");
+        view.SetSectionColor(personal, "#123456");
+        var third = view.AddSection("Third");
+        Ok(view.Sections.First(x => x.Id == third).Color == SectionColors.App && view.CurrentSection == third, "a new section gets one that isn't taken");
+        view.MoveSectionTab(third, -2);
+        Ok(store.Sections().Select(x => x.Color).Order().SequenceEqual(new[] { "#123456", SectionColors.App, "#4CC66A" }.Order()), "moving tabs doesn't move colors");
+        view.SectionToFolder(third);
+        view.FolderToSection(third);
+        Ok(view.Sections.First(x => x.Id == third).Color == SectionColors.App, "a section turned into a folder and back has its color back");
+        view.SectionToFolder(third);
+        store.DeleteCategory(third);
+        view.BuildTree();
+        // any color is made light or dark enough to see
+        foreach (var name in new[] { "dark", "light" })
+        {
+            App.SetTheme(name);
+            var bad = new[] { "#000000", "#FFFFFF", "#123456", "#FFFF00" }.Concat(SectionColors.Palette.Select(x => x.Hex))
+                .Where(h => SectionColors.Contrast(SectionColors.Shown(h, App.Theme), ((SolidColorBrush)App.Theme["Panel"]).Color) < 3.7).ToList();
+            Ok(bad.Count == 0, $"every color can be seen in {name} ({(bad.Count == 0 ? "12 checked" : string.Join(" ", bad))})");
+            foreach (var h in SectionColors.Palette.Select(x => x.Hex))
+            {
+                var d = SectionColors.Resources(h, App.Theme);
+                Color At(string k) => ((SolidColorBrush)d[k]).Color;
+                Color Th(string k) => ((SolidColorBrush)App.Theme[k]).Color;
+                Ok2(SectionColors.Contrast(At("AccentText"), At("Accent")) >= 4 && SectionColors.Contrast(Th("TitleText"), At("TitleBg")) >= 4.5 && SectionColors.Contrast(Th("Text"), At("Selected")) >= 4.5, $"words on {h} can be read in {name}");
+            }
+        }
+        view.SetSectionColor(null, "");
+        view.SetSectionColor(personal, "");
+        // how it looks, both themes and both sections (a fresh window each: hosted ones aren't told about changes)
+        var houseCat = store.AddCategory("House", personal);
+        var boiler = store.NewNote(houseCat.Id, "Boiler", "", "Serviced in March. Serial on the left side.");
+        foreach (var theme in new[] { "light", "dark" })
+            foreach (var at in new[] { null, personal })
+            {
+                App.SetTheme(theme);
+                settings.Theme = theme;
+                settings.Section = at;
+                var was = settings.LastNote;
+                if (at is not null) settings.LastNote = boiler;
+                var w = new MainWindow(store, settings);
+                var content = (FrameworkElement)w.Content;
+                w.Content = null;
+                var host = new Border { Child = content };
+                host.SetResourceReference(Border.BackgroundProperty, "WindowBg");
+                using (Host(host, 1100, 640))
+                {
+                    Pump(300);
+                    Shot(host, Path.Combine(outDir, $"color-{theme}-{(at is null ? "first" : "personal")}.png"));
+                    if (theme == "dark" && at is not null)
+                    {
+                        w.View.ToggleFocus();
+                        Pump(200);
+                        Shot(host, Path.Combine(outDir, "color-writing.png"));
+                        w.View.ToggleFocus();
+                    }
+                }
+                settings.LastNote = was;
+                w.Sync.Dispose();
+                w.Close();
+            }
+        // how long changing color takes on a full window
+        view.ShowSection(null);
+        ((FrameworkElement)win.Content).Measure(new Size(1300, 800));
+        ((FrameworkElement)win.Content).Arrange(new Rect(0, 0, 1300, 800));
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        for (var i = 0; i < 10; i++) { App.SetAccent(i % 2 == 0 ? "#FF7B72" : "#5B9DFF"); ((FrameworkElement)win.Content).UpdateLayout(); }
+        Ok(sw.Elapsed.TotalMilliseconds / 10 < 60, $"changing the window's color: {sw.Elapsed.TotalMilliseconds / 10:0.0} ms");
+        store.Purge(boiler);
+        store.DeleteCategory(houseCat.Id);
+        store.SetSection(personal, false);
+        store.DeleteCategory(personal);
+        settings.Section = null;
+        view.BuildTree();
+        Ok(view.Sections.Count == 1 && Edge() == Colors.Transparent && Res("Accent") == plain, "one section again: plain again");
+        win.Sync.Dispose();
+        win.Close();
     }
 
     /// <summary>Date lines aren't numbered: line 1 is still the first line of text.</summary>
@@ -1943,6 +2058,23 @@ public static class SelfTest
             using var syncD = new SyncService(dbD, () => (server, key));
             await syncD.SyncNowAsync();
             Ok(tagsA.All().First(t => t.Id == mineTag.Id) is { Name: "Gym 2" } ta && ta.Sec == sec && new TagStore(fresh.Connection).All().First(t => t.Id == mineTag.Id).Sec == sec, "sync: it's renamed, and still that section's, on a brand-new PC too");
+        }
+        // Its color travels, and an older PC (which takes the record for a deleted folder's) passes it on as it is.
+        b.SetSectionColor(sec, "#F778BA");
+        b.SetSectionColor(null, "#4CC66A");
+        await syncB.SyncNowAsync();
+        await syncA.SyncNowAsync();
+        Ok(a.Sections().First(x => x.Id == sec).Color == "#F778BA" && a.Sections().First(x => x.Id is null).Color == "#4CC66A", "sync: sections' colors reach A");
+        a.RenameSection(sec, "Home");
+        Db.Exec(a.Connection, "UPDATE categories SET dirty=1");   // everything again, as after joining afresh
+        await syncA.SyncNowAsync();
+        await syncB.SyncNowAsync();
+        var dbE = Path.Combine(AppPaths.DataDir, "e.db");
+        using (var fresh = new NoteStore(dbE))
+        using (var syncE = new SyncService(dbE, () => (server, key)))
+        {
+            await syncE.SyncNowAsync();
+            Ok(fresh.Sections().First(x => x.Id == sec) is { Name: "Home", Color: "#F778BA" } && b.Sections().First(x => x.Id == sec).Color == "#F778BA", "sync: and a brand-new PC has them; renaming keeps them");
         }
         b.SetSection(sec, false);
         await syncB.SyncNowAsync();

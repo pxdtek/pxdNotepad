@@ -8,7 +8,8 @@ namespace pxdNotepad.Data;
 public sealed record Category(string Id, string? Parent, string Name, double Sort, string Tags = "", bool Section = false);
 
 /// <summary>A tab above the notes list. <see cref="Id"/> is its top folder's id; null is the first section (everything outside the others).</summary>
-public sealed record Section(string? Id, string Name, double Sort);
+/// <see cref="Color"/>: the accent color given to it ("#RRGGBB"), or "".
+public sealed record Section(string? Id, string Name, double Sort, string Color = "");
 
 /// <summary>Which notes a search covers: those in these folders, or (<see cref="Except"/>) those in none of them.</summary>
 public sealed record SearchScope(IReadOnlyCollection<string> Cats, bool Except);
@@ -93,11 +94,32 @@ public sealed class NoteStore : IDisposable
         var cats = Categories();
         var known = cats.Select(c => c.Id).ToHashSet();
         list.AddRange(cats.Where(c => IsSection(c, known)).Select(c => new Section(c.Id, c.Name, c.Sort)));
+        for (var i = 0; i < list.Count; i++)
+            if (Db.Scalar(_c, "SELECT name FROM categories WHERE id=$id", ("$id", ColorRecord(list[i].Id))) is string { Length: > 0 } color)
+                list[i] = list[i] with { Color = color };
         return [.. list.OrderBy(s => s.Sort).ThenBy(s => s.Id is not null).ThenBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase)];
     }
 
     /// <summary>Only at the top level (an older version may have moved it into a folder: then it's a folder like any other).</summary>
     public static bool IsSection(Category c, IReadOnlySet<string> known) => c.Section && (c.Parent is null || !known.Contains(c.Parent));
+
+    /// <summary>
+    /// A section's color is a record of its own (like the first section's name: marked deleted, so nothing shows it as a
+    /// folder), with the color where the name goes. So a PC with an older version, which only knows names, keeps it and
+    /// passes it on; a column of its own there would be lost.
+    /// </summary>
+    public static string ColorRecord(string? section) =>
+        Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes("section color " + (section ?? MainRecord))))[..32];
+
+    /// <summary>Gives a section an accent color ("#RRGGBB"); "" goes back to the automatic one.</summary>
+    public void SetSectionColor(string? id, string color)
+    {
+        Db.Exec(_c, """
+            INSERT INTO categories(id,parent,name,sort,updated,deleted,sec) VALUES($id,NULL,$n,0,$u,1,2)
+            ON CONFLICT(id) DO UPDATE SET name=excluded.name, updated=excluded.updated, dirty=1, ver=categories.ver+1
+            """, ("$id", ColorRecord(id)), ("$n", color), ("$u", Db.Now()));
+        Touch();
+    }
 
     public string AddSection(string name)
     {

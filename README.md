@@ -13,7 +13,8 @@ each line's size, a distraction-free writing mode, dark and light themes, and en
   highlighted; opening one selects the match in the note. `Ctrl+F` to search, `↑` `↓` `Enter` to pick, `Esc` to clear.
 - **Sections** (the tabs above the folders, say Work and Personal): each has its own folders, notes, tags, search and
   Trash. *+* adds one, double-click renames it, right-click for more. Drag notes and folders onto a tab to move them, or
-  right-click a folder → *Make this a section*. A search covers the section you're in and says how many matches are in
+  right-click a folder → *Make this a section*. Each has an accent color, on its tab and around the whole window while
+  it's shown (right-click the tab → *Color*). A search covers the section you're in and says how many matches are in
   the others.
 - **Folders, like a file tree:** folders inside folders, as deep as you like, each with its notes inside. Click a
   folder to open or close it. Drag notes and folders to move them. Deleting a folder never deletes notes: they move up a

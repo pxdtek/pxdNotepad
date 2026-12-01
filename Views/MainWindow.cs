@@ -70,6 +70,7 @@ public sealed class MainWindow : Window
         _barButtons.AddRange([_syncButton, side, _pin, focus, theme, gear]);
 
         _bar = Chrome.Apply(this, "pxd Notepad", View, BrandIcon.Image, resizable: true, extras: extras, center: View.SearchBar);
+        _bar.AddLine("FrameAccent", 2);   // the section's color, all the way round
         View.LayoutModeChanged += ApplyMode;
         ApplyMode();
         SizeChanged += (_, _) => FitTitleBar();
@@ -199,8 +200,8 @@ public sealed class MainWindow : Window
         var (brush, tip) = s.State switch
         {
             SyncState.Off => ("Faint", "Sync is off: click to set it up"),
-            SyncState.Syncing => ("Accent", "Syncing…"),
-            SyncState.Ok => ("Accent", $"Synced {s.LastOk:h:mm tt} · click to sync now"),
+            SyncState.Syncing => ("Brand", "Syncing…"),   // (not the section's color: a red one would look like trouble)
+            SyncState.Ok => ("Brand", $"Synced {s.LastOk:h:mm tt} · click to sync now"),
             SyncState.Offline => ("Warn", s.Message + (s.LastOk is { } t ? $" · last synced {t:h:mm tt}" : "") + " · click to try again"),
             _ => ("Danger", s.Message + " · click to try again"),
         };
