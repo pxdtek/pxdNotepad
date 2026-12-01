@@ -17,6 +17,7 @@ public sealed class DocIndex
     private bool _dirty = true;
     private readonly List<Paragraph> _paras = [];
     private readonly List<TextPointer> _starts = [];
+    private readonly List<(ListItem Item, Paragraph First)> _checks = [];
     private bool _anyBlur;
 
     public DocIndex(RichTextBox rtb)
@@ -48,12 +49,16 @@ public sealed class DocIndex
     /// <summary>Some text in the note is blurred.</summary>
     public bool AnyBlur { get { Ensure(); return _anyBlur; } }
 
+    /// <summary>Checklist items, in order, with the paragraph each one's box stands beside.</summary>
+    public List<(ListItem Item, Paragraph First)> Checks { get { Ensure(); return _checks; } }
+
     private void Ensure()
     {
         if (!_dirty && ReferenceEquals(_doc, _rtb.Document)) return;
         _doc = _rtb.Document;
         _paras.Clear();
         _starts.Clear();
+        _checks.Clear();
         _anyBlur = false;
         Collect(_doc.Blocks);
         _dirty = false;
@@ -72,7 +77,12 @@ public sealed class DocIndex
                     Inlines(p.Inlines);
                     break;
                 case List l:
-                    foreach (var li in l.ListItems) Collect(li.Blocks);
+                    var check = Checklist.Is(l);
+                    foreach (var li in l.ListItems)
+                    {
+                        if (check && li.Blocks.FirstBlock is Paragraph own) _checks.Add((li, own));
+                        Collect(li.Blocks);
+                    }
                     break;
                 case Section s:
                     Collect(s.Blocks);

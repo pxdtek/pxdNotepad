@@ -125,6 +125,7 @@ public partial class MainView : UserControl
         else if (ctrl && e.Key == Key.S) { SaveNow(); e.Handled = true; }
         else if (ctrl && shift && e.Key == Key.L) { ToggleLineNumbers(); e.Handled = true; }
         else if (ctrl && shift && e.Key == Key.B) { ToggleBlur(); e.Handled = true; }
+        else if (ctrl && shift && e.Key == Key.K) { ToggleChecklist(); e.Handled = true; }
         else if (ctrl && !shift && e.Key == Key.T) { AddTab(); e.Handled = true; }
         else if (ctrl && e.Key == Key.PageDown && _tabs.Count > 1) { SwitchTab((_tab + 1) % _tabs.Count); e.Handled = true; }
         else if (ctrl && e.Key == Key.PageUp && _tabs.Count > 1) { SwitchTab((_tab - 1 + _tabs.Count) % _tabs.Count); e.Handled = true; }

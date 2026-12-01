@@ -77,7 +77,7 @@ public partial class MainView
     /// <summary>The window in the color of the section shown.</summary>
     private void WearSection()
     {
-        if (App.SetAccent(SectionColors.Worn(_section, _sections))) Blur?.InvalidateVisual();   // (it draws with the color itself)
+        if (App.SetAccent(SectionColors.Worn(_section, _sections))) { Blur?.InvalidateVisual(); Checks?.InvalidateVisual(); }   // (they draw with the color themselves)
     }
 
     /// <summary>The section a folder is in (null: the first one).</summary>

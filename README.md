@@ -45,6 +45,9 @@ each line's size, a distraction-free writing mode, dark and light themes, and en
 - **Blur** (select text → right-click → *Blur*, or `Ctrl+Shift+B`): for a password you need for a moment. It shows
   smeared, but copying it gives the real text. Blurred text is left out of search, previews and tooltips (shown as
   ••••••), stays blurred after a restart and on synced PCs. Hover it and click to show it for the moment (dashed outline; it blurs again on a second click, after 30 seconds, or on another note or tab). Right-click → *Unblur* to make it plain text again.
+- **Checklists** (`Ctrl+Shift+K`, or the button by the bullets): click a box or press `Ctrl+Enter` to check an item off;
+  it fades, with a line through it. Tab puts an item under the one above. Right-click to check or uncheck them all. Copied
+  into another program they're ☐ and ☑ lines.
 - **Line numbers** (`Ctrl+Shift+L`): in their own shaded strip, all at the note's normal size and each on its line's
   baseline (a big heading just leaves space above its number). Settings → Text can make each number match its
   line's text size instead. Wrapped lines keep one number.
@@ -99,6 +102,8 @@ your notes. If pxd Notepad is already open, files open in that window.
 | `Ctrl+B` / `I` / `U` | Bold / italic / underline |
 | `Ctrl+]` / `Ctrl+[` | Bigger / smaller text |
 | `Ctrl+Shift+L` | Line numbers on/off |
+| `Ctrl+Shift+K` | Checklist on/off |
+| `Ctrl+Enter` | Check an item off (in a checklist) |
 | `Ctrl+S` | Save now (it also saves by itself as you type) |
 | `F2` / `Del` in the notes list | Rename / delete (notes go to Trash) |
 

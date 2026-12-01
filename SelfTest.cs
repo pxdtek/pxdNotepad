@@ -8,6 +8,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Interop;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -865,6 +866,10 @@ public static class SelfTest
             Ok(view.Sections.Count == 1, "one section again");
         }
 
+        ChecklistTests(outDir, view, store, border);
+        view.OpenNote(id, []);
+        Pump(100);
+
         // Web links shown short, in a bubble. Only shown: what's saved, searched and copied is the whole address.
         {
             foreach (var (url, want) in new[]
@@ -1359,6 +1364,230 @@ public static class SelfTest
             win.Close();
         }
         SectionColorTests(outDir, store, settings);
+    }
+
+    /// <summary>Checklists: making them, ticking, Enter, Tab, Undo, saving, copying and pasting.</summary>
+    private static void ChecklistTests(string outDir, MainView view, NoteStore store, FrameworkElement border)
+    {
+        var ed = view.Editor;
+        const string Three = "{\"v\":1,\"b\":[{\"p\":[{\"t\":\"Shopping\"}]},{\"p\":[{\"t\":\"Milk\"}]},{\"p\":[{\"t\":\"Eggs\",\"w\":700}]},{\"p\":[{\"t\":\"Bread\"}]},{\"p\":[{\"t\":\"after\"}]}]}";
+        var note = store.NewNote(null, "Checks", Three, "Shopping");
+        void Fresh(string json) { view.SaveNow(); store.Save(note, "Checks", json, "x"); view.OpenNote(note, []); Pump(120); }
+        static string Bare(Paragraph q) => System.Text.RegularExpressions.Regex.Replace(new TextRange(q.ContentStart, q.ContentEnd).Text, "^(•|[0-9]+[.])?\t", "");   // (WPF adds the list's own mark)
+        static string Dump(BlockCollection b) => string.Join(" ", b.Select(x => x switch
+        {
+            Paragraph q => Bare(q),
+            List l => (Checklist.Is(l) ? "" : l.MarkerStyle.ToString()) + "[" + string.Join(", ", l.ListItems.Select(i => (Checklist.Is(l) ? Checklist.Done(i) ? "x " : "- " : "") + Dump(i.Blocks))) + "]",
+            _ => x.GetType().Name,
+        }));
+        string D() => Dump(ed.Document.Blocks);
+        Paragraph Line(string text) { view.Index.Invalidate(); return view.Index.Paragraphs.First(q => Bare(q) == text); }
+        ListItem It(string text) => Checklist.At(Line(text).ContentStart)!;
+        void Sel(string a, string b) => ed.Selection.Select(Line(a).ContentStart, Line(b).ContentEnd);
+        void Caret(string a, bool end) => ed.CaretPosition = end ? Line(a).ContentEnd.GetInsertionPosition(LogicalDirection.Backward) : Line(a).ContentStart.GetInsertionPosition(LogicalDirection.Forward);
+        void Run(RoutedUICommand c) => c.Execute(null, ed);
+        string Saved() { view.SaveNow(); return store.Load(note)!.Doc; }
+        const string Ticked = "{\"v\":1,\"b\":[{\"p\":[{\"t\":\"Shopping\"}]},{\"l\":\"check\",\"k\":[0,1,0],\"i\":[[{\"p\":[{\"t\":\"Milk\"}]}],[{\"p\":[{\"t\":\"Eggs\",\"w\":700}]}],[{\"p\":[{\"t\":\"Bread\"}]}]]},{\"p\":[{\"t\":\"after\"}]}]}";
+
+        // making one
+        Fresh(Three);
+        Sel("Milk", "Bread");
+        view.ToggleChecklist();
+        Ok(D() == "Shopping [- Milk, - Eggs, - Bread] after" && new TextRange(ed.Selection.Start, ed.Selection.End).Text.Contains("Eggs"), $"the selected lines become a checklist ({D()})");
+        ed.Undo();
+        Ok(D() == "Shopping Milk Eggs Bread after", "one Undo takes it back");
+        ed.Redo();
+        Ok(D() == "Shopping [- Milk, - Eggs, - Bread] after", "and Redo brings it again");
+        // ticking
+        view.Tick(It("Eggs"));
+        Ok(D() == "Shopping [- Milk, x Eggs, - Bread] after" && view.HasUnsaved, "ticking an item counts as an edit");
+        Ok(Saved() == Ticked, "it's saved with the note, and nothing about the text changes");
+        ed.Undo();
+        Ok(!Checklist.Done(It("Eggs")), "Undo unticks it");
+        ed.Redo();
+        Ok(Checklist.Done(It("Eggs")), "Redo ticks it");
+        view.SaveNow();
+        view.OpenNote(note, []);
+        Pump(150);
+        Ok(D() == "Shopping [- Milk, x Eggs, - Bread] after" && Saved() == Ticked, "opened again it's the same, and saves the same");
+        Shot(border, Path.Combine(outDir, "checklist.png"));
+        // the boxes on screen
+        var boxes = view.Checks.Boxes;
+        Ok(boxes.Count == 3 && boxes.All(b => b.Box.Right < Line("Milk").ContentStart.GetInsertionPosition(LogicalDirection.Forward).GetCharacterRect(LogicalDirection.Forward).Left && b.Box.Left > 0), $"each item has a box to the left of its text ({boxes.Count})");
+        var mid = new Point(boxes[0].Box.Left + boxes[0].Box.Width / 2, boxes[0].Box.Top + boxes[0].Box.Height / 2);
+        Ok(ReferenceEquals(view.Checks.At(mid), It("Milk")) && view.Checks.At(new Point(mid.X + 80, mid.Y)) is null, "a click on the box is that item's; on the text it isn't");
+        var r0 = view.Checks.Renders;
+        Pump(400);
+        Ok(view.Checks.Renders - r0 <= 1, $"the boxes are drawn once, not over and over ({view.Checks.Renders - r0})");
+        Caret("Bread", true);
+        Pump(60);
+        var builds = view.Index.Builds;
+        ed.CaretPosition.InsertTextInRun("s");
+        Pump(60);
+        Ok(view.Index.Builds == builds, "typing in a checklist doesn't walk the note again");
+        // keys
+        Fresh(Ticked);
+        Caret("Milk", false);
+        Ok(view.TickSelected() && Checklist.Done(It("Milk")), "Ctrl+Enter ticks the line the caret is on");
+        Sel("Milk", "Bread");
+        Ok(view.TickSelected() && D() == "Shopping [x Milk, x Eggs, x Bread] after", "with several selected, all of them");
+        Ok(view.TickSelected() && D() == "Shopping [- Milk, - Eggs, - Bread] after", "and again: none");
+        ed.Undo();
+        Ok(D() == "Shopping [x Milk, x Eggs, x Bread] after", "that's one Undo step");
+        Caret("Shopping", true);
+        Ok(!view.TickSelected(), "outside a checklist it does nothing");
+        // Enter
+        Fresh(Ticked);
+        Caret("Eggs", true);
+        Ok(view.EnterInChecklist() && D() == "Shopping [- Milk, x Eggs, - , - Bread] after", $"Enter after a ticked item: the new one isn't ticked ({D()})");
+        ed.CaretPosition.InsertTextInRun("Butter");
+        Ok(D() == "Shopping [- Milk, x Eggs, - Butter, - Bread] after", "what's typed goes in it");
+        Fresh(Ticked);
+        Caret("Eggs", false);
+        Ok(view.EnterInChecklist() && D() == "Shopping [- Milk, - , x Eggs, - Bread] after", $"Enter before its text: the ticked item stays ticked, below the new one ({D()})");
+        ed.Undo();
+        Ok(D() == "Shopping [- Milk, x Eggs, - Bread] after", "one Undo");
+        Caret("Milk", true);
+        Ok(!view.EnterInChecklist(), "(after one that isn't ticked Enter is left to the editor)");
+        Fresh(Ticked.Replace("[0,1,0]", "[0,1,1]").Replace("\"Bread\"", "\"\""));
+        Caret("", false);
+        Ok(!view.EnterInChecklist(), "(and on an empty item, ticked or not: there it ends the list)");
+        Fresh(Ticked);
+        Sel("Eggs", "Eggs");
+        Ok(view.EnterInChecklist() && D() == "Shopping [- Milk, x , - , - Bread] after", $"Enter over a selection replaces it ({D()})");
+        Fresh(Ticked);
+        ed.CaretPosition = Line("Eggs").ContentStart.GetInsertionPosition(LogicalDirection.Forward).GetPositionAtOffset(2)!;
+        Ok(view.EnterInChecklist() && D() == "Shopping [- Milk, x Eg, - gs, - Bread] after" && ed.CaretPosition.Paragraph == Line("gs") && Line("gs").Inlines.OfType<Run>().Single(q => q.Text == "gs").FontWeight == FontWeights.Bold, $"Enter in the middle splits it, formatting and all ({D()})");
+        // Tab, Backspace
+        Fresh(Ticked);
+        Caret("Eggs", false);
+        Run(EditingCommands.IncreaseIndentation);
+        Ok(D() == "Shopping [- Milk [x Eggs], - Bread] after", $"Tab puts an item under the one above, tick and all ({D()})");
+        var nested = Saved();
+        view.OpenNote(note, []);
+        Pump(120);
+        Ok(D() == "Shopping [- Milk [x Eggs], - Bread] after" && Saved() == nested && view.Checks.Boxes.Count == 3, "which is saved too");
+        Shot(border, Path.Combine(outDir, "checklist-nested.png"));
+        Caret("Eggs", false);
+        Run(EditingCommands.DecreaseIndentation);
+        Ok(D() == "Shopping [- Milk, x Eggs, - Bread] after", "Shift+Tab takes it back out");
+        Sel("Eggs", "Eggs");
+        ed.Selection.Text = "";
+        ed.Undo();
+        Ok(D() == "Shopping [- Milk, x Eggs, - Bread] after", "a deleted ticked item comes back ticked");
+        ed.SelectAll();
+        ed.Selection.Text = "";
+        ed.Undo();
+        Ok(D() == "Shopping [- Milk, x Eggs, - Bread] after" && Saved() == Ticked, "so does the whole list");
+        // back to lines, and to and from the other lists
+        Fresh(Ticked);
+        Sel("Milk", "Bread");
+        view.ToggleChecklist();
+        Ok(D() == "Shopping Milk Eggs Bread after", $"the button again: back to plain lines ({D()})");
+        ed.Undo();
+        Ok(D() == "Shopping [- Milk, x Eggs, - Bread] after", "one Undo, ticks and all");
+        Caret("Eggs", true);
+        view.ToggleChecklist();
+        Ok(D() == "Shopping [- Milk] Eggs [- Bread] after", $"with the caret in one item, just that one; the others stay a checklist ({D()})");
+        Fresh(Ticked);
+        Sel("Shopping", "after");
+        view.ToggleChecklist();
+        Ok(view.Index.Paragraphs.All(q => Checklist.At(q.ContentStart) is not null) && Checklist.Done(It("Eggs")) && view.Index.Paragraphs.Count == 5, $"lines and a checklist together: all of it is one ({D()})");
+        Fresh(Ticked);
+        Caret("Milk", true);
+        Run(EditingCommands.ToggleBullets);
+        Ok(D() == "Shopping Disc[Milk, Eggs, Bread] after" && !Saved().Contains("check"), $"the bullets button makes it a bulleted list ({D()})");
+        view.ToggleChecklist();
+        Ok(D() == "Shopping [- Milk, x Eggs, - Bread] after", "and back: the ticks are still there");
+        Run(EditingCommands.ToggleNumbering);
+        Ok(D().StartsWith("Shopping Decimal["), $"the numbers button, a numbered one ({D()})");
+        // nested, back to lines: no text is lost
+        Fresh(nested);
+        Sel("Milk", "Bread");
+        view.ToggleChecklist();
+        var words = new TextRange(ed.Document.ContentStart, ed.Document.ContentEnd).Text;
+        Ok(new[] { "Shopping", "Milk", "Eggs", "Bread", "after" }.All(words.Contains) && view.Index.Paragraphs.All(q => Checklist.At(q.ContentStart) is null), $"a list with levels goes back to lines too, nothing lost ({D()})");
+        // copying
+        Fresh(Ticked);
+        Sel("Milk", "Bread");
+        var data = view.SelectionData();
+        var text = ((string)data.GetData(DataFormats.UnicodeText)).Trim().Replace("\r\n", "|");
+        Ok(text == "☐ Milk|☑ Eggs|☐ Bread", $"copied into another program: {text}");
+        ed.Selection.Select(Line("Eggs").ContentStart.GetInsertionPosition(LogicalDirection.Forward), Line("Eggs").ContentEnd);
+        Ok(((string)view.SelectionData().GetData(DataFormats.UnicodeText)).Trim() == "Eggs", "one item's words are just its words");
+        Ok(D() == "Shopping [- Milk, x Eggs, - Bread] after", "copying changes nothing");
+        // pasting
+        Sel("Milk", "Bread");
+        var frag = (string)view.SelectionData().GetData(DocSerializer.ClipboardFormat);
+        Fresh("{\"v\":1,\"b\":[{\"p\":[{\"t\":\"top\"}]},{\"p\":[]},{\"p\":[{\"t\":\"end\"}]}]}");
+        ed.CaretPosition = view.Index.Paragraphs[1].ContentStart;
+        view.InsertFragment(frag);
+        Ok(D() == "top [- Milk, x Eggs, - Bread] end", $"pasted on an empty line it's a checklist again, ticks and all ({D()})");
+        ed.Undo();
+        Ok(D() == "top  end", "one Undo");
+        Caret("top", true);
+        view.InsertFragment(frag);
+        Ok(D() == "topMilk [x Eggs, - Bread]  end", $"pasted after some words, the first item joins them ({D()})");
+        Fresh(Ticked);
+        Caret("Bread", true);
+        view.InsertFragment(frag);
+        Ok(D() == "Shopping [- Milk, x Eggs, - BreadMilk, x Eggs, - Bread] after", $"pasted into a checklist they're its items ({D()})");
+        Fresh(Ticked);
+        Caret("Eggs", true);
+        view.InsertFragment("{\"v\":1,\"b\":[{\"p\":[{\"t\":\" x\"}]},{\"p\":[{\"t\":\"y\"}]}]}");
+        Ok(D() == "Shopping [- Milk, x Eggs x, - y, - Bread] after", $"lines pasted after a ticked item aren't ticked ({D()})");
+        Fresh("{\"v\":1,\"b\":[{\"p\":[]}]}");
+        view.InsertFragment("{\"v\":1,\"b\":[{\"l\":\"decimal\",\"i\":[[{\"p\":[{\"t\":\"a\"}]}],[{\"p\":[{\"t\":\"b\"}]}]]}]}");
+        Ok(D() == "Decimal[a, b]", $"a numbered or bulleted list keeps being one when pasted, too ({D()})");
+        // the right-click menu
+        Fresh(Ticked);
+        Caret("Milk", true);
+        var menu = view.EditMenu().Items.OfType<MenuItem>().ToList();
+        MenuItem Menu(string h) => menu.First(i => i.Header as string == h);
+        Menu("Check all").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Ok(D() == "Shopping [x Milk, x Eggs, x Bread] after", "right-click: check all");
+        Menu("Uncheck all").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Ok(D() == "Shopping [- Milk, - Eggs, - Bread] after", "and uncheck all");
+        Caret("after", true);
+        Ok(view.EditMenu().Items.OfType<MenuItem>().All(i => i.Header as string != "Check all"), "(only in a checklist)");
+        // a note in Trash can't be ticked
+        Fresh(Ticked);
+        view.SaveNow();
+        store.Trash(note, true);
+        view.OpenNote(note, []);
+        Pump(100);
+        view.Tick(It("Milk"));
+        Caret("Milk", true);
+        Ok(!view.TickSelected() && !Checklist.Done(It("Milk")) && !view.HasUnsaved, "in Trash nothing can be ticked");
+        store.Trash(note, false);
+        // what an older version makes of it: bullets, with every word
+        Ok(Ticked.Contains("\"l\":\"check\"") && DocSerializer.ReadBlocks(Ticked.Replace("\"check\"", "\"something newer\"")) is [Paragraph, List { MarkerStyle: TextMarkerStyle.Disc, ListItems.Count: 3 }, Paragraph], "a version that doesn't know it shows bullets, nothing lost");
+        Ok(DocSerializer.ReadBlocks("{\"v\":1,\"b\":[{\"l\":\"check\",\"k\":[1],\"i\":[[],[]]},{\"l\":\"check\",\"i\":[[{\"p\":[]}]]},{\"l\":\"check\",\"k\":\"bad\",\"i\":[]}]}") is [List { ListItems.Count: 2 }, List { ListItems.Count: 1 }, List], "ticks missing or damaged: the items are still all there");
+        Ok(DocSerializer.ReadBlocks("{\"v\":1,\"b\":[{\"l\":\"none\",\"i\":[[{\"p\":[]}]]}]}") is [List l0] && !Checklist.Is(l0), "a list that just has no marker isn't a checklist");
+        // a long one, wrapped lines, big text, pictures of it
+        var many = string.Join(",", Enumerable.Range(1, 1500).Select(i => "[{\"p\":[{\"t\":\"Item " + i + "\"}]}]"));
+        Fresh("{\"v\":1,\"b\":[{\"l\":\"check\",\"k\":[" + string.Join(",", Enumerable.Range(1, 1500).Select(i => i % 3 == 0 ? 1 : 0)) + "],\"i\":[" + many + "]}]}");
+        Pump(200);
+        ed.ScrollToVerticalOffset(12000);
+        Pump(200);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        for (var i = 0; i < 10; i++) { view.Checks.InvalidateVisual(); view.Checks.UpdateLayout(); }
+        Ok(view.Checks.Boxes.Count is > 10 and < 120 && sw.Elapsed.TotalMilliseconds / 10 < 40, $"1,500 items: only the {view.Checks.Boxes.Count} in view are drawn, in {sw.Elapsed.TotalMilliseconds / 10:0.0} ms");
+        sw.Restart();
+        view.Tick(view.Checks.Boxes[3].Item);
+        Pump();
+        Ok(sw.Elapsed.TotalMilliseconds < 400, $"ticking one there: {sw.Elapsed.TotalMilliseconds:0} ms");
+        Fresh("{\"v\":1,\"b\":[{\"l\":\"check\",\"k\":[1,0,1,0,1],\"i\":["
+            + "[{\"p\":[{\"t\":\"" + string.Concat(Enumerable.Repeat("A long item that wraps onto more than one line. ", 6)) + "\"}]}],"
+            + "[{\"p\":[{\"t\":\"Big\",\"z\":34}]}],[{\"p\":[{\"t\":\"Big, done\",\"z\":34},{\"t\":\" and small\"}]}],"
+            + "[{\"p\":[{\"t\":\"Tiny\",\"z\":9}]},{\"p\":[{\"t\":\"its second paragraph\"}]}],"
+            + "[{\"p\":[{\"t\":\"first line\"},{\"br\":1},{\"t\":\"after a line break, https://www.example.com/page\"}]}]]}]}");
+        Pump(200);
+        Shot(border, Path.Combine(outDir, "checklist-shapes.png"));
+        Ok(view.Checks.Boxes.Count == 5, $"every kind of item has a box ({view.Checks.Boxes.Count})");
+        view.CloseNote();
+        store.Purge(note);
+        view.BuildTree();
     }
 
     /// <summary>Each section's color: on its tab, and worn by the window while it's shown.</summary>

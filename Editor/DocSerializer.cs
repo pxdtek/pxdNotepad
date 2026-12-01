@@ -17,7 +17,9 @@ namespace pxdNotepad.Editor;
 /// (tables, sections, links) is kept as its text and formatting.
 ///
 ///   {"v":1,"b":[{"p":[{"t":"Hello","z":24,"w":700,"c":"#FF3B30"},{"br":1},{"img":"…","w":320}],"a":"c"},
-///                {"l":"disc","i":[[{"p":[…]}],[…]]}]}
+///                {"l":"disc","i":[[{"p":[…]}],[…]]}, {"l":"check","k":[1,0],"i":[…]}]}
+///
+/// ("check" is a checklist, "k" which of its items are checked. A version from before them shows it with bullets.)
 /// </summary>
 public static class DocSerializer
 {
@@ -85,7 +87,14 @@ public static class DocSerializer
                     break;
                 case List l:
                     w.WriteStartObject();
-                    w.WriteString("l", Marker(l.MarkerStyle));
+                    w.WriteString("l", Checklist.Is(l) ? "check" : Marker(l.MarkerStyle));
+                    if (Checklist.Is(l))
+                    {
+                        w.WriteStartArray("k");
+                        foreach (var item in l.ListItems)
+                            if (!Outside(item, c)) w.WriteNumberValue(Checklist.Done(item) ? 1 : 0);
+                        w.WriteEndArray();
+                    }
                     if (l.StartIndex != 1) w.WriteNumber("s", l.StartIndex);
                     w.WriteStartArray("i");
                     foreach (var item in l.ListItems)
@@ -428,6 +437,12 @@ public static class DocSerializer
             else if (b.TryGetProperty("l", out var l))
             {
                 var list = new List { MarkerStyle = Marker(l.GetString()) };
+                var ticks = new List<bool>();
+                if (l.GetString() == "check")
+                {
+                    Checklist.Make(list);
+                    ticks = Ticks(b);
+                }
                 if (b.TryGetProperty("s", out var s)) list.StartIndex = Math.Max(1, s.GetInt32());
                 if (b.TryGetProperty("i", out var items))
                     foreach (var item in items.EnumerateArray())
@@ -435,12 +450,16 @@ public static class DocSerializer
                         var li = new ListItem();
                         ReadBlocks(item, li.Blocks);
                         if (li.Blocks.Count == 0) li.Blocks.Add(new Paragraph());
+                        if (list.ListItems.Count < ticks.Count) Checklist.Set(li, ticks[list.ListItems.Count]);
                         list.ListItems.Add(li);
                     }
                 into.Add(list);
             }
         }
     }
+
+    private static List<bool> Ticks(JsonElement list) =>
+        list.TryGetProperty("k", out var k) && k.ValueKind == JsonValueKind.Array ? [.. k.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.Number && x.GetInt32() == 1)] : [];
 
     private static void ReadInlines(JsonElement arr, InlineCollection into)
     {
@@ -509,21 +528,43 @@ public static class DocSerializer
         }
     }
 
-    /// <summary>A pasted fragment, flattened to its paragraphs (lists become their items' paragraphs).</summary>
-    public static List<JsonElement> FragmentParagraphs(JsonDocument d)
+    /// <summary>A line of a pasted fragment: its paragraph, and the list it was in (0: none).</summary>
+    public readonly record struct FragmentLine(JsonElement P, int List, string Kind, bool Done);
+
+    /// <summary>A pasted fragment, flattened to its paragraphs (a list becomes its items' paragraphs).</summary>
+    public static List<FragmentLine> FragmentParagraphs(JsonDocument d)
     {
-        var list = new List<JsonElement>();
-        void Walk(JsonElement arr)
+        var list = new List<FragmentLine>();
+        var lists = 0;
+        void Walk(JsonElement arr, int no, string kind, bool done)
         {
             foreach (var b in arr.EnumerateArray())
             {
-                if (b.TryGetProperty("p", out _)) list.Add(b);
+                if (b.TryGetProperty("p", out _)) list.Add(new FragmentLine(b, no, kind, done));
                 else if (b.TryGetProperty("i", out var items))
-                    foreach (var item in items.EnumerateArray()) Walk(item);
+                {
+                    var own = b.TryGetProperty("l", out var l) ? l.GetString() ?? "disc" : "disc";
+                    var ticks = Ticks(b);
+                    var n = 0;
+                    // a list inside a list of the same kind goes in with it (pasting has no levels)
+                    var id = no > 0 && own == kind ? no : ++lists;
+                    foreach (var item in items.EnumerateArray())
+                    {
+                        Walk(item, id, own, n < ticks.Count && ticks[n]);
+                        n++;
+                    }
+                }
             }
         }
-        if (d.RootElement.TryGetProperty("b", out var blocks)) Walk(blocks);
+        if (d.RootElement.TryGetProperty("b", out var blocks)) Walk(blocks, 0, "", false);
         return list;
+    }
+
+    /// <summary>Makes a list the kind a note says it is.</summary>
+    public static void SetKind(List l, string kind)
+    {
+        if (kind == "check") Checklist.Make(l);
+        else l.MarkerStyle = Marker(kind);
     }
 }
 

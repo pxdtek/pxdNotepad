@@ -28,7 +28,7 @@ public partial class MainView
     private ToggleButton _dailyButton = null!;
     private readonly DispatcherTimer _saveTimer = new() { Interval = TimeSpan.FromMilliseconds(600) };
     private ComboBox _font = null!, _size = null!;
-    private ToggleButton _bold = null!, _italic = null!, _underline = null!, _strike = null!, _bullets = null!, _numbers = null!, _lines = null!;
+    private ToggleButton _bold = null!, _italic = null!, _underline = null!, _strike = null!, _checks = null!, _bullets = null!, _numbers = null!, _lines = null!;
     private ToggleButton _left = null!, _center = null!, _right = null!;
     private Border _colorBar = null!, _highlightBar = null!;
     private Brush _lastColor = new SolidColorBrush(Color.FromRgb(0xFF, 0x3B, 0x30));
@@ -76,6 +76,10 @@ public partial class MainView
         Links = new LinkLayer(Editor, Index);
         Grid.SetColumn(Links, 1);
         EditorGrid.Children.Add(Links);
+        // Checklists: boxes to click, a line through what's done.
+        Checks = new CheckLayer(Editor, Index);
+        Grid.SetColumn(Checks, 1);
+        EditorGrid.Children.Add(Checks);
         // Blurred text (passwords for a moment): drawn smeared, copies as the real text.
         Blur = new BlurLayer(Editor, Index) { Outline = _settings.BlurOutline };
         Grid.SetColumn(Blur, 1);
@@ -87,14 +91,22 @@ public partial class MainView
             string? tip = null;
             var secret = ctrl ? null : Blur.At(at);
             Blur.Hover = secret;   // draws the eye + "Reveal" / "Hide" label on it
-            if (secret is null && !ctrl && Links.At(at) is { } hit)
+            var box = Editor.IsReadOnly ? null : Checks.At(at);
+            Checks.Hover = box;
+            if (box is null && secret is null && !ctrl && Links.At(at) is { } hit)
                 tip = LinkTip(hit.Link);
-            Editor.Cursor = tip is not null || secret is not null ? Cursors.Hand : null;
+            Editor.Cursor = tip is not null || secret is not null || box is not null ? Cursors.Hand : null;
             if (!Equals(Editor.ToolTip, tip)) Editor.ToolTip = tip;
         };
-        Editor.MouseLeave += (_, _) => { Editor.Cursor = null; Editor.ToolTip = null; Blur.Hover = null; };
+        Editor.MouseLeave += (_, _) => { Editor.Cursor = null; Editor.ToolTip = null; Blur.Hover = null; Checks.Hover = null; };
         Editor.PreviewMouseLeftButtonDown += (_, e) =>
         {
+            if (Checks.At(e.GetPosition(Editor)) is { } item && !Editor.IsReadOnly)
+            {
+                e.Handled = true;   // (quick clicks on one box after another too: no word gets selected)
+                Tick(item);
+                return;
+            }
             if (e.ClickCount != 1 || Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) return;
             // Blurred text: a click shows it for the moment (or blurs it again).
             if (Blur.At(e.GetPosition(Editor)) is { } secret)
@@ -125,7 +137,9 @@ public partial class MainView
         Editor.PreviewTextInput += (_, e) => { if (e.Text.Length > 0 && !char.IsControl(e.Text[0])) EnsureTodayDivider(); };
         Editor.PreviewKeyDown += (_, e) =>
         {
-            if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None && EnsureTodayDivider(startNewLine: true)) e.Handled = true;
+            if (e.Key != Key.Enter) return;
+            if (Keyboard.Modifiers == ModifierKeys.None) e.Handled = EnsureTodayDivider(startNewLine: true) || EnterInChecklist();
+            else if (Keyboard.Modifiers == ModifierKeys.Control && TickSelected()) e.Handled = true;
         };
         TitleBox.TextChanged += (_, _) =>
         {
@@ -143,7 +157,8 @@ public partial class MainView
         DataObject.AddCopyingHandler(Editor, (_, e) =>
         {
             // Dragging a selection that holds a picture would go through WPF's XAML copy, which can't carry it.
-            if (e.IsDragDrop && HasEmbedded(Editor.Selection)) e.CancelCommand();
+            // Nor which items of a checklist are checked.
+            if (e.IsDragDrop && (HasEmbedded(Editor.Selection) || SelectedChecks().Count > 1)) e.CancelCommand();
         });
         Editor.AllowDrop = true;
         Editor.PreviewDragOver += (_, e) =>
@@ -405,6 +420,7 @@ public partial class MainView
 
         _bullets = Toggle("Bulleted list", "M6,4 L14,4 M6,8 L14,8 M6,12 L14,12 M2.5,4 L3,4 M2.5,8 L3,8 M2.5,12 L3,12", () => EditingCommands.ToggleBullets.Execute(null, Editor));
         _numbers = Toggle("Numbered list", "M6.5,4 L14,4 M6.5,8 L14,8 M6.5,12 L14,12 M2,2.8 L3,2.3 L3,5.5 M2,7 C2.3,6.4 3.8,6.3 3.8,7.3 C3.8,8 2,8.8 2,9.8 L4,9.8 M2,11.2 L3.8,11.2 L2.8,12.3 C3.6,12.3 4,12.7 4,13.2 C4,14 2.6,14.2 2,13.6", () => EditingCommands.ToggleNumbering.Execute(null, Editor));
+        _checks = Toggle("Checklist (Ctrl+Shift+K): click a box or press Ctrl+Enter to check an item off", "M7.5,4 L14.5,4 M7.5,12 L14.5,12 M1.5,4 L3,5.7 L5.5,2.3 M1.8,10.1 L5.4,10.1 L5.4,13.9 L1.8,13.9 Z", ToggleChecklist);
         _left = Toggle("Align left", "M2,3.5 L14,3.5 M2,6.5 L10,6.5 M2,9.5 L14,9.5 M2,12.5 L10,12.5", () => EditingCommands.AlignLeft.Execute(null, Editor));
         _center = Toggle("Center", "M2,3.5 L14,3.5 M4,6.5 L12,6.5 M2,9.5 L14,9.5 M4,12.5 L12,12.5", () => EditingCommands.AlignCenter.Execute(null, Editor));
         _right = Toggle("Align right", "M2,3.5 L14,3.5 M6,6.5 L14,6.5 M2,9.5 L14,9.5 M6,12.5 L14,12.5", () => EditingCommands.AlignRight.Execute(null, Editor));
@@ -423,7 +439,7 @@ public partial class MainView
         Toolbar.Children.Add(_font);
         Toolbar.Children.Add(_size);
         Toolbar.Children.Add(Sep());
-        foreach (var b in new UIElement[] { _bold, _italic, _underline, _strike, color, highlight, Sep(), _bullets, _numbers, Sep(), _left, _center, _right, Sep(), image, _lines, _dailyButton, clear })
+        foreach (var b in new UIElement[] { _bold, _italic, _underline, _strike, color, highlight, Sep(), _bullets, _numbers, _checks, Sep(), _left, _center, _right, Sep(), image, _lines, _dailyButton, clear })
             Toolbar.Children.Add(b);
     }
 
@@ -685,7 +701,8 @@ public partial class MainView
             _underline.IsChecked = decos?.Any(x => x.Location == TextDecorationLocation.Underline) == true;
             _strike.IsChecked = decos?.Any(x => x.Location == TextDecorationLocation.Strikethrough) == true;
             var list = sel.Start.Paragraph?.Parent is ListItem li ? li.List : null;
-            _bullets.IsChecked = list is not null && list.MarkerStyle != TextMarkerStyle.Decimal;
+            _checks.IsChecked = Checklist.Is(list);
+            _bullets.IsChecked = list is not null && list.MarkerStyle != TextMarkerStyle.Decimal && !Checklist.Is(list);
             _numbers.IsChecked = list?.MarkerStyle == TextMarkerStyle.Decimal;
             var align = sel.GetPropertyValue(Paragraph.TextAlignmentProperty);
             _left.IsChecked = align is TextAlignment.Left;
@@ -813,6 +830,7 @@ public partial class MainView
         }
         foreach (var cmd in new[] { ApplicationCommands.Cut, ApplicationCommands.Copy, ApplicationCommands.Paste })
             m.Items.Add(new MenuItem { Header = cmd.Text, Command = cmd, CommandTarget = Editor, InputGestureText = cmd == ApplicationCommands.Cut ? "Ctrl+X" : cmd == ApplicationCommands.Copy ? "Ctrl+C" : "Ctrl+V" });
+        AddCheckItems(m);
         var (canBlur, canUnblur) = BlurState();
         if (canBlur || canUnblur) m.Items.Add(new Separator());
         if (canBlur)
@@ -1001,11 +1019,14 @@ public partial class MainView
         data.SetData(DocSerializer.ClipboardFormat, json);
         TextRange shown = sel;
         var text = sel.Text;
-        if (LinkShortener.Chips(Editor.Document, sel.Start, sel.End).Count > 0)
+        var checks = SelectedChecks().Count > 0;
+        if (checks || LinkShortener.Chips(Editor.Document, sel.Start, sel.End).Count > 0)
         {
-            // WPF leaves bubbles out of what it copies: copy from the same words with the links written out.
+            // WPF leaves bubbles and boxes out of what it copies: copy from the same words with the links written out,
+            // and ☐ or ☑ in front of a checklist's items.
             var whole = NewDocument();
             DocSerializer.Read(whole, json);
+            if (checks) Checklist.Flatten(whole);
             shown = new TextRange(whole.ContentStart, whole.ContentEnd);
             text = shown.Text;
             if (text.EndsWith("\r\n", StringComparison.Ordinal) && !sel.Text.EndsWith("\r\n", StringComparison.Ordinal)) text = text[..^2];
@@ -1067,15 +1088,17 @@ public partial class MainView
         {
             if (!Editor.Selection.IsEmpty) Editor.Selection.Text = "";
             var pos = Editor.CaretPosition.GetInsertionPosition(LogicalDirection.Forward);
+            var onEmpty = pos.Paragraph is { } at && new TextRange(at.ContentStart, at.ContentEnd).IsEmpty && !HasEmbedded(new TextRange(at.ContentStart, at.ContentEnd));
+            var lines = new List<Paragraph?>();
             for (var i = 0; i < paras.Count; i++)
             {
                 if (i > 0)
                 {
                     pos = pos.InsertParagraphBreak();
-                    if (pos.Paragraph is { } np && paras[i].TryGetProperty("a", out var a))
+                    if (pos.Paragraph is { } np && paras[i].P.TryGetProperty("a", out var a))
                         np.TextAlignment = a.GetString() switch { "c" => TextAlignment.Center, "r" => TextAlignment.Right, "j" => TextAlignment.Justify, _ => TextAlignment.Left };
                 }
-                foreach (var el in paras[i].GetProperty("p").EnumerateArray())
+                foreach (var el in paras[i].P.GetProperty("p").EnumerateArray())
                 {
                     if (el.TryGetProperty("t", out var t))
                     {
@@ -1092,7 +1115,9 @@ public partial class MainView
                         pos = Embedded.Image(new ImageBox(copy, w), pos).ElementEnd;
                     }
                 }
+                lines.Add(pos.Paragraph);
             }
+            PasteLists(paras, lines, onEmpty);
             Editor.CaretPosition = pos;
         }
         finally
