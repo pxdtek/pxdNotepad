@@ -190,6 +190,7 @@ public sealed class SyncService : IDisposable
         {
             // Ours is as new or newer: keep it, and send it again if it's newer (against the server's latest).
             Db.Exec(c, $"UPDATE {table} SET srv=$s, dirty=CASE WHEN updated>$ru THEN 1 ELSE dirty END WHERE id=$id", ("$id", id), ("$s", seq), ("$ru", remoteUpdated));
+            KeepSection(c, kind, id, r);
             return;
         }
 
@@ -211,26 +212,28 @@ public sealed class SyncService : IDisposable
                 break;
             case "c":
                 Db.Exec(c, """
-                    INSERT INTO categories(id,parent,name,sort,updated,deleted,tags,dirty,ver,srv) VALUES($id,$p,$n,$so,$u,$del,$tags,0,0,$s)
+                    INSERT INTO categories(id,parent,name,sort,updated,deleted,tags,sec,dirty,ver,srv) VALUES($id,$p,$n,$so,$u,$del,$tags,COALESCE($sec,0),0,0,$s)
                     ON CONFLICT(id) DO UPDATE SET parent=excluded.parent, name=excluded.name, sort=excluded.sort, updated=excluded.updated, tags=excluded.tags,
-                      deleted=excluded.deleted, dirty=0, ver=categories.ver+1, srv=excluded.srv
+                      deleted=excluded.deleted, sec=COALESCE($sec,categories.sec), dirty=0, ver=categories.ver+1, srv=excluded.srv
                     """,
                     ("$id", id), ("$p", Str(r, "parent")), ("$n", Str(r, "name") ?? "Category"), ("$so", r.TryGetProperty("sort", out var so) ? so.GetDouble() : 0.0),
                     ("$u", remoteUpdated), ("$del", r.TryGetProperty("deleted", out var del) && del.GetBoolean() ? 1 : 0), ("$s", seq),
-                    ("$tags", Str(r, "tags") ?? ""));
+                    ("$tags", Str(r, "tags") ?? ""), ("$sec", r.TryGetProperty("sec", out var sec) ? sec.GetInt64() : null));
+                KeepSection(c, kind, id, r);
                 changes.Categories = true;
                 break;
             case "t":
                 byte[]? png = null;
                 if (Str(r, "png") is { Length: > 0 } b64) try { png = Convert.FromBase64String(b64); } catch { /* bad picture: symbol only */ }
                 Db.Exec(c, """
-                    INSERT INTO tags(id,name,glyph,color,png,sort,updated,deleted,dirty,ver,srv) VALUES($id,$n,$g,$co,$png,$so,$u,$del,0,0,$s)
+                    INSERT INTO tags(id,name,glyph,color,png,sort,updated,deleted,sec,dirty,ver,srv) VALUES($id,$n,$g,$co,$png,$so,$u,$del,COALESCE($sec,''),0,0,$s)
                     ON CONFLICT(id) DO UPDATE SET name=excluded.name, glyph=excluded.glyph, color=excluded.color, png=excluded.png, sort=excluded.sort,
-                      updated=excluded.updated, deleted=excluded.deleted, dirty=0, ver=tags.ver+1, srv=excluded.srv
+                      updated=excluded.updated, deleted=excluded.deleted, sec=COALESCE($sec,tags.sec), dirty=0, ver=tags.ver+1, srv=excluded.srv
                     """,
                     ("$id", id), ("$n", Str(r, "name") ?? "Tag"), ("$g", Str(r, "glyph") ?? ""), ("$co", Str(r, "color") ?? ""), ("$png", png),
                     ("$so", r.TryGetProperty("sort", out var tso) ? tso.GetDouble() : 0.0), ("$u", remoteUpdated),
-                    ("$del", r.TryGetProperty("deleted", out var tdel) && tdel.GetBoolean() ? 1 : 0), ("$s", seq));
+                    ("$del", r.TryGetProperty("deleted", out var tdel) && tdel.GetBoolean() ? 1 : 0), ("$s", seq), ("$sec", Str(r, "sec")));
+                KeepSection(c, kind, id, r);
                 changes.Tags = true;
                 break;
             case "i":
@@ -249,6 +252,17 @@ public sealed class SyncService : IDisposable
                 changes.Images.Add(id);
                 break;
         }
+    }
+
+    /// <summary>
+    /// A folder or tag record written by a version from before sections (1.12 and older) doesn't say whether it's a
+    /// section, or which one it belongs to: ours is kept, and sent again so the server's copy says so too (for a new PC).
+    /// </summary>
+    private static void KeepSection(SqliteConnection c, string? kind, string id, JsonElement r)
+    {
+        if (r.TryGetProperty("sec", out _)) return;
+        if (kind == "c") Db.Exec(c, "UPDATE categories SET dirty=1 WHERE id=$id AND sec<>0", ("$id", id));
+        else if (kind == "t") Db.Exec(c, "UPDATE tags SET dirty=1 WHERE id=$id AND sec<>''", ("$id", id));
     }
 
     private static string? Str(JsonElement r, string name) =>
@@ -275,7 +289,7 @@ public sealed class SyncService : IDisposable
                 });
                 outgoing.Add(new Outgoing("notes", id, r.GetInt64(1), "n_" + id, r.GetInt64(2), keys.Encrypt("n_" + id, rec)));
             }
-        using (var cmd = Db.Cmd(c, "SELECT id, ver, srv, parent, name, sort, updated, deleted, tags FROM categories WHERE dirty=1"))
+        using (var cmd = Db.Cmd(c, "SELECT id, ver, srv, parent, name, sort, updated, deleted, tags, sec FROM categories WHERE dirty=1"))
         using (var r = cmd.ExecuteReader())
             while (r.Read())
             {
@@ -284,10 +298,11 @@ public sealed class SyncService : IDisposable
                 {
                     ["k"] = "c", ["id"] = id, ["parent"] = r.IsDBNull(3) ? null : r.GetString(3), ["name"] = r.GetString(4), ["sort"] = r.GetDouble(5),
                     ["updated"] = r.GetInt64(6), ["deleted"] = r.GetInt64(7) != 0, ["tags"] = r.GetString(8),
+                    ["sec"] = r.GetInt64(9),
                 });
                 outgoing.Add(new Outgoing("categories", id, r.GetInt64(1), "c_" + id, r.GetInt64(2), keys.Encrypt("c_" + id, rec)));
             }
-        using (var cmd = Db.Cmd(c, "SELECT id, ver, srv, name, glyph, color, png, sort, updated, deleted FROM tags WHERE dirty=1"))
+        using (var cmd = Db.Cmd(c, "SELECT id, ver, srv, name, glyph, color, png, sort, updated, deleted, sec FROM tags WHERE dirty=1"))
         using (var r = cmd.ExecuteReader())
             while (r.Read())
             {
@@ -296,7 +311,7 @@ public sealed class SyncService : IDisposable
                 {
                     ["k"] = "t", ["id"] = id, ["name"] = r.GetString(3), ["glyph"] = r.GetString(4), ["color"] = r.GetString(5),
                     ["png"] = r.IsDBNull(6) ? null : Convert.ToBase64String((byte[])r[6]), ["sort"] = r.GetDouble(7),
-                    ["updated"] = r.GetInt64(8), ["deleted"] = r.GetInt64(9) != 0,
+                    ["updated"] = r.GetInt64(8), ["deleted"] = r.GetInt64(9) != 0, ["sec"] = r.GetString(10),
                 });
                 outgoing.Add(new Outgoing("tags", id, r.GetInt64(1), "t_" + id, r.GetInt64(2), keys.Encrypt("t_" + id, rec)));
             }

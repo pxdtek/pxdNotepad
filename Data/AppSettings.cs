@@ -39,6 +39,10 @@ public sealed class AppSettings
     /// <summary>A thin outline around blurred text, so it's easy to spot in a long note.</summary>
     public bool BlurOutline { get; set; } = true;
     public string? LastNote { get; set; }
+    /// <summary>The section (tab above the notes list) last shown; null is the first one.</summary>
+    public string? Section { get; set; }
+    /// <summary>The note last open in each section ("main" is the first one).</summary>
+    public Dictionary<string, string> SectionNotes { get; set; } = [];
     /// <summary>Where each note was left on this PC (tab; caret,scroll per tab), the last 300 notes.</summary>
     public Dictionary<string, string> Spots { get; set; } = [];
     public string? LastCategory { get; set; }

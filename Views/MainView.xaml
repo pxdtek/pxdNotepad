@@ -35,15 +35,16 @@
 
         <!-- folders and notes -->
         <DockPanel x:Name="Sidebar" Grid.Column="0" Background="{DynamicResource Panel}">
-            <DockPanel DockPanel.Dock="Top" Margin="14,8,6,2">
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                    <Button x:Name="NewNoteButton" Style="{StaticResource ToolButton}" ToolTip="New note (Ctrl+N)"/>
-                    <Button x:Name="NewFolderButton" Style="{StaticResource ToolButton}" ToolTip="New folder (Ctrl+Shift+N)"/>
-                    <Button x:Name="TagsButton" Style="{StaticResource ToolButton}" ToolTip="Tags: make icons to mark notes with"/>
-                    <Button x:Name="CollapseAllButton" Style="{StaticResource ToolButton}" ToolTip="Collapse all folders"/>
+            <v:SideHeader DockPanel.Dock="Top" Margin="8,7,6,2">
+                <!-- the sections (Work, Personal…): each its own folders, notes and Trash -->
+                <WrapPanel x:Name="SectionTabs"/>
+                <StackPanel Orientation="Horizontal">
+                    <Button x:Name="NewNoteButton" Style="{StaticResource ToolButton}" MinWidth="26" Padding="4,0" ToolTip="New note (Ctrl+N)"/>
+                    <Button x:Name="NewFolderButton" Style="{StaticResource ToolButton}" MinWidth="26" Padding="4,0" ToolTip="New folder (Ctrl+Shift+N)"/>
+                    <Button x:Name="TagsButton" Style="{StaticResource ToolButton}" MinWidth="26" Padding="4,0" ToolTip="Tags: make icons to mark notes with"/>
+                    <Button x:Name="CollapseAllButton" Style="{StaticResource ToolButton}" MinWidth="26" Padding="4,0" ToolTip="Collapse all folders"/>
                 </StackPanel>
-                <TextBlock Text="NOTES" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Dim}" VerticalAlignment="Center"/>
-            </DockPanel>
+            </v:SideHeader>
             <TreeView x:Name="Tree" AllowDrop="True" Background="Transparent">
                 <TreeView.ItemTemplate>
                     <HierarchicalDataTemplate DataType="{x:Type v:SideNode}" ItemsSource="{Binding Children}">

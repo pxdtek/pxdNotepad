@@ -219,6 +219,7 @@ public partial class MainView
         if (_file is not null) { _file = null; TitleBox.IsReadOnly = false; ApplyLayoutMode(); }
         var full = _store.Load(id);
         if (full is null) { CloseNote(); return; }
+        ShowSectionOf(full.Cat);
         var offset = keepScroll && id == _openId ? Editor.VerticalOffset : 0;
         var keepTab = keepScroll && id == _openId ? _tab : 0;
         _loading = true;

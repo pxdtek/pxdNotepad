@@ -53,12 +53,16 @@ public static class Db
         }
         // 1.5 → 1.6: folders can have tags too.
         var addFolderTags = Scalar(c, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='categories'") is not null && !HasColumn(c, "categories", "tags");
+        // 1.12 → 1.13: a top-level folder can be a section (a tab above the list, with its own tree and Trash).
+        var addSections = Scalar(c, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='categories'") is not null && !HasColumn(c, "categories", "sec");
+        // and a tag belongs to a section ('' is the first one: where every tag made before this is)
+        var addTagSections = Scalar(c, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='tags'") is not null && !HasColumn(c, "tags", "sec");
         Exec(c, """
             CREATE TABLE IF NOT EXISTS categories(
               id TEXT PRIMARY KEY, parent TEXT, name TEXT NOT NULL, sort REAL NOT NULL DEFAULT 0,
               updated INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0,
               dirty INTEGER NOT NULL DEFAULT 1, ver INTEGER NOT NULL DEFAULT 0, srv INTEGER NOT NULL DEFAULT 0,
-              tags TEXT NOT NULL DEFAULT '');
+              tags TEXT NOT NULL DEFAULT '', sec INTEGER NOT NULL DEFAULT 0);
 
             CREATE TABLE IF NOT EXISTS notes(
               rid INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, cat TEXT,
@@ -85,7 +89,8 @@ public static class Db
             CREATE TABLE IF NOT EXISTS tags(
               id TEXT PRIMARY KEY, name TEXT NOT NULL, glyph TEXT NOT NULL DEFAULT '', color TEXT NOT NULL DEFAULT '', png BLOB,
               sort REAL NOT NULL DEFAULT 0, updated INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0,
-              dirty INTEGER NOT NULL DEFAULT 1, ver INTEGER NOT NULL DEFAULT 0, srv INTEGER NOT NULL DEFAULT 0);
+              dirty INTEGER NOT NULL DEFAULT 1, ver INTEGER NOT NULL DEFAULT 0, srv INTEGER NOT NULL DEFAULT 0,
+              sec TEXT NOT NULL DEFAULT '');
 
             CREATE TABLE IF NOT EXISTS images(
               id TEXT PRIMARY KEY, mime TEXT NOT NULL, orig BLOB, flat BLOB, marks TEXT NOT NULL DEFAULT '',
@@ -96,6 +101,8 @@ public static class Db
             CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
             """);
         if (addFolderTags) Exec(c, "ALTER TABLE categories ADD COLUMN tags TEXT NOT NULL DEFAULT ''");
+        if (addSections) Exec(c, "ALTER TABLE categories ADD COLUMN sec INTEGER NOT NULL DEFAULT 0");
+        if (addTagSections) Exec(c, "ALTER TABLE tags ADD COLUMN sec TEXT NOT NULL DEFAULT ''");
         if (rebuild) Exec(c, "INSERT INTO notes_fts(notes_fts) VALUES('rebuild')");
     }
 

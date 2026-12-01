@@ -87,6 +87,32 @@ public static class Bench
         return 0;
     }
 
+    /// <summary>Opens a COPY of a notes file with this version: what it holds before and after the upgrade must match.</summary>
+    private static int Upgrade(string path)
+    {
+        string Digest()
+        {
+            using var c = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=" + path + ";Pooling=False");
+            c.Open();
+            using var sha = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+            var n = 0;
+            foreach (var sql in new[] { "SELECT id,cat,title,body,doc,created,updated,trashed,purged,tags,dirty,ver,srv FROM notes ORDER BY id", "SELECT id,parent,name,sort,updated,deleted,tags,dirty,ver,srv FROM categories ORDER BY id", "SELECT id,mime,length(orig),length(flat),marks,w,h,dirty,ver,srv FROM images ORDER BY id", "SELECT id,name,dirty FROM tags ORDER BY id" })
+            {
+                using var cmd = c.CreateCommand();
+                cmd.CommandText = sql;
+                using var r = cmd.ExecuteReader();
+                while (r.Read()) { n++; for (var i = 0; i < r.FieldCount; i++) sha.AppendData(Encoding.UTF8.GetBytes(r.GetValue(i) + "")); }
+            }
+            return n + " rows, " + Convert.ToHexString(sha.GetHashAndReset())[..16];
+        }
+        var before = Digest();
+        using (var s = new NoteStore(path))
+            Console.WriteLine("sections: " + string.Join(", ", s.Sections().Select(x => x.Name)) + "; folders " + s.Categories().Count + "; notes " + s.Notes(null).Count + "; trash " + s.Notes(null, trash: true).Count + "; check: " + Db.Scalar(s.Connection, "PRAGMA integrity_check"));
+        Console.WriteLine("before " + before);
+        Console.WriteLine("after  " + Digest());
+        return 0;
+    }
+
     private static int JpegTest()
     {
         foreach (var (w, h) in new[] { (4000, 3000), (3000, 2000), (2600, 1800) })
@@ -116,6 +142,7 @@ public static class Bench
     {
         if (args.Length == 2 && args[0] == "--dbstats") return DbStats(args[1]);
         if (args.Length == 2 && args[0] == "--pngtest") return PngTest(args[1]);
+        if (args.Length == 2 && args[0] == "--upgrade") return Upgrade(args[1]);
         if (args.Length == 1 && args[0] == "--jpegtest") return JpegTest();
         var report = args.Length > 0 ? args[0] : Path.Combine(Path.GetTempPath(), "pxdNotepad-bench.txt");
         var data = Path.Combine(Path.GetTempPath(), "pxdNotepad-bench-" + Guid.NewGuid().ToString("N")[..8]);

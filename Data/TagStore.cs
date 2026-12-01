@@ -2,8 +2,11 @@ using Microsoft.Data.Sqlite;
 
 namespace pxdNotepad.Data;
 
-/// <summary>A tag: a name plus an icon, either a built-in symbol (Glyph + Color) or a picture (Png, from an .ico/.png).</summary>
-public sealed record Tag(string Id, string Name, string Glyph, string Color, byte[]? Png, long Ver);
+/// <summary>
+/// A tag: a name plus an icon, either a built-in symbol (Glyph + Color) or a picture (Png, from an .ico/.png).
+/// <see cref="Sec"/> is the section it belongs to ('' is the first one); any section's notes can still have it.
+/// </summary>
+public sealed record Tag(string Id, string Name, string Glyph, string Color, byte[]? Png, long Ver, string Sec = "");
 
 /// <summary>
 /// Tags and which notes have them. A note keeps its tags' ids in notes.tags (space-separated, synced with the note);
@@ -20,27 +23,28 @@ public sealed class TagStore
     public List<Tag> All()
     {
         var list = new List<Tag>();
-        using var cmd = Db.Cmd(_c, "SELECT id, name, glyph, color, png, ver FROM tags WHERE deleted=0 ORDER BY sort, name COLLATE NOCASE");
+        using var cmd = Db.Cmd(_c, "SELECT id, name, glyph, color, png, ver, sec FROM tags WHERE deleted=0 ORDER BY sort, name COLLATE NOCASE");
         using var r = cmd.ExecuteReader();
         while (r.Read())
-            list.Add(new Tag(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.IsDBNull(4) ? null : (byte[])r[4], r.GetInt64(5)));
+            list.Add(new Tag(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.IsDBNull(4) ? null : (byte[])r[4], r.GetInt64(5), r.GetString(6)));
         return list;
     }
 
-    public Tag Add(string name, string glyph, string color, byte[]? png)
+    public Tag Add(string name, string glyph, string color, byte[]? png, string sec = "")
     {
         var sort = Convert.ToDouble(Db.Scalar(_c, "SELECT COALESCE(MAX(sort),0)+1 FROM tags") ?? 1.0);
         var id = Db.NewId();
-        Db.Exec(_c, "INSERT INTO tags(id,name,glyph,color,png,sort,updated) VALUES($id,$n,$g,$c,$p,$s,$u)",
-            ("$id", id), ("$n", name.Trim()), ("$g", glyph), ("$c", color), ("$p", png), ("$s", sort), ("$u", Db.Now()));
+        Db.Exec(_c, "INSERT INTO tags(id,name,glyph,color,png,sort,updated,sec) VALUES($id,$n,$g,$c,$p,$s,$u,$sec)",
+            ("$id", id), ("$n", name.Trim()), ("$g", glyph), ("$c", color), ("$p", png), ("$s", sort), ("$u", Db.Now()), ("$sec", sec));
         Changed?.Invoke();
-        return new Tag(id, name.Trim(), glyph, color, png, 0);
+        return new Tag(id, name.Trim(), glyph, color, png, 0, sec);
     }
 
-    public void Update(string id, string name, string glyph, string color, byte[]? png)
+    /// <summary>Changes a tag (<paramref name="sec"/> null: it stays in the section it's in).</summary>
+    public void Update(string id, string name, string glyph, string color, byte[]? png, string? sec = null)
     {
-        Db.Exec(_c, "UPDATE tags SET name=$n, glyph=$g, color=$c, png=$p, updated=$u, dirty=1, ver=ver+1 WHERE id=$id",
-            ("$id", id), ("$n", name.Trim()), ("$g", glyph), ("$c", color), ("$p", png), ("$u", Db.Now()));
+        Db.Exec(_c, "UPDATE tags SET name=$n, glyph=$g, color=$c, png=$p, sec=COALESCE($sec,sec), updated=$u, dirty=1, ver=ver+1 WHERE id=$id",
+            ("$id", id), ("$n", name.Trim()), ("$g", glyph), ("$c", color), ("$p", png), ("$u", Db.Now()), ("$sec", sec));
         RefreshTagText(_c, id);
         Changed?.Invoke();
     }

@@ -5,7 +5,13 @@ using Microsoft.Data.Sqlite;
 
 namespace pxdNotepad.Data;
 
-public sealed record Category(string Id, string? Parent, string Name, double Sort, string Tags = "");
+public sealed record Category(string Id, string? Parent, string Name, double Sort, string Tags = "", bool Section = false);
+
+/// <summary>A tab above the notes list. <see cref="Id"/> is its top folder's id; null is the first section (everything outside the others).</summary>
+public sealed record Section(string? Id, string Name, double Sort);
+
+/// <summary>Which notes a search covers: those in these folders, or (<see cref="Except"/>) those in none of them.</summary>
+public sealed record SearchScope(IReadOnlyCollection<string> Cats, bool Except);
 
 public sealed record NoteRow(string Id, string? Cat, string Title, string Preview, long Updated, bool Trashed, string Tags = "");
 
@@ -45,6 +51,9 @@ public sealed class NoteStore : IDisposable
         {
             /* in use (sync): next time */
         }
+        // Everything into the one file (the search and sync connections are still open, so closing this one wouldn't):
+        // a copy of notes.db taken while the app is closed then has the latest edits too.
+        try { Db.Exec(_c, "PRAGMA wal_checkpoint(TRUNCATE)"); } catch { /* in use: they're safe in the log */ }
     }
 
     /// <summary>Raised after anything here changes a row (sync waits a moment, then sends it).</summary>
@@ -57,11 +66,87 @@ public sealed class NoteStore : IDisposable
     public List<Category> Categories()
     {
         var list = new List<Category>();
-        using var cmd = Db.Cmd(_c, "SELECT id, parent, name, sort, tags FROM categories WHERE deleted=0 ORDER BY sort, name COLLATE NOCASE");
+        using var cmd = Db.Cmd(_c, "SELECT id, parent, name, sort, tags, sec FROM categories WHERE deleted=0 ORDER BY sort, name COLLATE NOCASE");
         using var r = cmd.ExecuteReader();
         while (r.Read())
-            list.Add(new Category(r.GetString(0), r.IsDBNull(1) ? null : r.GetString(1), r.GetString(2), r.GetDouble(3), r.GetString(4)));
+            list.Add(new Category(r.GetString(0), r.IsDBNull(1) ? null : r.GetString(1), r.GetString(2), r.GetDouble(3), r.GetString(4), r.GetInt64(5) == 1));
         return list;
+    }
+
+    // ── sections ──
+    //
+    // A section is a top-level folder with sec=1, shown as a tab instead of as a folder; what's in it is an ordinary
+    // folder tree, so a PC with an older version shows it as a folder and nothing there can lose its place. The first
+    // section is everything outside the others. Its name and place in the row are kept in one record with a fixed id,
+    // marked deleted so older versions don't show it as a folder.
+
+    public const string MainRecord = "00000000000000000000000000000001";
+    public const string MainName = "Notes";
+
+    /// <summary>The sections, in tab order (always at least the first one).</summary>
+    public List<Section> Sections()
+    {
+        var list = new List<Section>();
+        using (var cmd = Db.Cmd(_c, "SELECT name, sort FROM categories WHERE id=$id", ("$id", MainRecord)))
+        using (var r = cmd.ExecuteReader())
+            list.Add(r.Read() ? new Section(null, r.GetString(0), r.GetDouble(1)) : new Section(null, MainName, -1));
+        var cats = Categories();
+        var known = cats.Select(c => c.Id).ToHashSet();
+        list.AddRange(cats.Where(c => IsSection(c, known)).Select(c => new Section(c.Id, c.Name, c.Sort)));
+        return [.. list.OrderBy(s => s.Sort).ThenBy(s => s.Id is not null).ThenBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase)];
+    }
+
+    /// <summary>Only at the top level (an older version may have moved it into a folder: then it's a folder like any other).</summary>
+    public static bool IsSection(Category c, IReadOnlySet<string> known) => c.Section && (c.Parent is null || !known.Contains(c.Parent));
+
+    public string AddSection(string name)
+    {
+        var id = Db.NewId();
+        Db.Exec(_c, "INSERT INTO categories(id,parent,name,sort,updated,sec) VALUES($id,NULL,$n,$s,$u,1)",
+            ("$id", id), ("$n", name.Trim()), ("$s", Sections().Max(s => s.Sort) + 1), ("$u", Db.Now()));
+        Touch();
+        return id;
+    }
+
+    public void RenameSection(string? id, string name)
+    {
+        if (id is not null) { RenameCategory(id, name); return; }
+        SetMain(name.Trim(), Sections().First(s => s.Id is null).Sort);
+        Touch();
+    }
+
+    private void SetMain(string name, double sort) =>
+        Db.Exec(_c, """
+            INSERT INTO categories(id,parent,name,sort,updated,deleted,sec) VALUES($id,NULL,$n,$s,$u,1,2)
+            ON CONFLICT(id) DO UPDATE SET name=excluded.name, sort=excluded.sort, updated=excluded.updated, dirty=1, ver=categories.ver+1
+            """, ("$id", MainRecord), ("$n", name), ("$s", sort), ("$u", Db.Now()));
+
+    /// <summary>Moves a section one place left (-1) or right (+1) in the row.</summary>
+    public void MoveSection(string? id, int by)
+    {
+        var list = Sections();
+        var i = list.FindIndex(s => s.Id == id);
+        var j = i + by;
+        if (i < 0 || j < 0 || j >= list.Count) return;
+        (list[i], list[j]) = (list[j], list[i]);
+        using var tx = _c.BeginTransaction();
+        for (var k = 0; k < list.Count; k++)
+        {
+            if (list[k].Sort == k) continue;
+            if (list[k].Id is null) SetMain(list[k].Name, k);
+            else Db.Exec(_c, "UPDATE categories SET sort=$s, updated=$u, dirty=1, ver=ver+1 WHERE id=$id", ("$id", list[k].Id), ("$s", (double)k), ("$u", Db.Now()));
+        }
+        tx.Commit();
+        Touch();
+    }
+
+    /// <summary>A folder becomes a section of its own (with everything in it), or a section goes back to being a folder in the first one.</summary>
+    public void SetSection(string id, bool on)
+    {
+        var sort = on ? Sections().Max(s => s.Sort) + 1 : 0.0;
+        Db.Exec(_c, "UPDATE categories SET sec=$on, parent=NULL, sort=$s, updated=$u, dirty=1, ver=ver+1 WHERE id=$id",
+            ("$id", id), ("$on", on ? 1 : 0), ("$s", sort), ("$u", Db.Now()));
+        Touch();
     }
 
     public Category AddCategory(string name, string? parent)
@@ -232,7 +317,7 @@ public sealed class NoteStore : IDisposable
         return new Usage(file,
             Count("SELECT COUNT(*) FROM notes WHERE purged=0 AND trashed=0"),
             Count("SELECT COUNT(*) FROM notes WHERE purged=0 AND trashed<>0"),
-            Count("SELECT COUNT(*) FROM categories WHERE deleted=0"),
+            Count("SELECT COUNT(*) FROM categories WHERE deleted=0 AND sec=0"),
             Count("SELECT COUNT(*) FROM tags WHERE deleted=0"),
             Count("SELECT COUNT(*) FROM images"),
             Convert.ToInt64(Db.Scalar(_c, "SELECT COALESCE(SUM(COALESCE(length(orig),0) + COALESCE(length(flat),0)),0) FROM images") ?? 0L),
@@ -287,9 +372,12 @@ public sealed class NoteStore : IDisposable
         _ => $"{bytes / 1073741824.0:0.##} GB",
     };
 
-    public int EmptyTrash()
+    /// <summary>Deletes trashed notes for good: these ones (a section's Trash), or all of them.</summary>
+    public int EmptyTrash(IReadOnlyCollection<string>? ids = null)
     {
-        using var cmd = Db.Cmd(_c, "UPDATE notes SET purged=1, title='', body='', doc='', updated=$u, dirty=1, ver=ver+1 WHERE trashed<>0 AND purged=0", ("$u", Db.Now()));
+        using var cmd = Db.Cmd(_c, "UPDATE notes SET purged=1, title='', body='', doc='', updated=$u, dirty=1, ver=ver+1 WHERE trashed<>0 AND purged=0"
+            + (ids is null ? "" : " AND id IN (SELECT value FROM json_each($ids))"), ("$u", Db.Now()));
+        if (ids is not null) cmd.Parameters.AddWithValue("$ids", System.Text.Json.JsonSerializer.Serialize(ids));
         var n = cmd.ExecuteNonQuery();
         if (n > 0) Touch();
         return n;
@@ -311,7 +399,7 @@ public sealed class SearchEngine : IDisposable
     public static string[] Terms(string query) =>
         query.Split((char[])[' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries).Select(t => t.TrimStart('#')).Where(t => t.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).Take(12).ToArray();
 
-    public List<SearchHit> Search(string query, int limit, out double ms)
+    public List<SearchHit> Search(string query, int limit, out double ms, SearchScope? scope = null)
     {
         var sw = Stopwatch.StartNew();
         var terms = Terms(query);
@@ -331,6 +419,14 @@ public sealed class SearchEngine : IDisposable
         }
         else
             sql.Append("SELECT n.id, n.cat, n.title, n.body, n.updated, n.tags, CASE WHEN instr(n.body, char(30)) > 0 THEN n.doc END FROM notes n WHERE n.trashed=0 AND n.purged=0");
+        if (scope is not null)
+        {
+            // The + keeps SQLite from starting from the folder index instead of the words (far slower).
+            sql.Append(scope.Except
+                ? " AND (n.cat IS NULL OR +n.cat NOT IN (SELECT value FROM json_each($cats)))"
+                : " AND +n.cat IN (SELECT value FROM json_each($cats))");
+            args.Add(("$cats", System.Text.Json.JsonSerializer.Serialize(scope.Cats)));
+        }
         for (var i = 0; i < shorts.Length; i++)
         {
             sql.Append($" AND (n.title LIKE $s{i} ESCAPE '\\' OR n.body LIKE $s{i} ESCAPE '\\' OR n.tagtext LIKE $s{i} ESCAPE '\\')");

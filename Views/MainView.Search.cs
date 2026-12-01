@@ -20,7 +20,8 @@ public partial class MainView
     public ListBox Results { get; private set; } = null!;
     private Popup _popup = null!;
     private TextBlock _resultsInfo = null!, _hint = null!;
-    private Button _clear = null!;
+    private Button _clear = null!, _elsewhere = null!;
+    private bool _allSections;
     private readonly ObservableCollection<NoteItem> _results = [];
     private int _searchSeq;
 
@@ -50,9 +51,16 @@ public partial class MainView
         };
         _resultsInfo = new TextBlock { Margin = new Thickness(14, 8, 14, 4), FontSize = 11.5 };
         _resultsInfo.SetResourceReference(TextBlock.ForegroundProperty, "Dim");
+        // Matches in the other sections: counted here, shown only when asked.
+        _elsewhere = new Button { HorizontalContentAlignment = HorizontalAlignment.Left, HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(8, 0, 8, 0), Margin = new Thickness(8, 4, 8, 0), Height = 28, Visibility = Visibility.Collapsed };
+        _elsewhere.SetResourceReference(StyleProperty, "ToolButton");
+        _elsewhere.SetResourceReference(ForegroundProperty, "Accent");
+        _elsewhere.Click += (_, _) => { SearchEverywhere(); SearchBox.Focus(); };
         var panel = new DockPanel();
         DockPanel.SetDock(_resultsInfo, Dock.Top);
+        DockPanel.SetDock(_elsewhere, Dock.Bottom);
         panel.Children.Add(_resultsInfo);
+        panel.Children.Add(_elsewhere);
         panel.Children.Add(Results);
         var card = new Border { Child = panel, CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1), Padding = new Thickness(0, 0, 0, 6), Margin = new Thickness(0, 4, 0, 0), Width = 560 };
         card.SetResourceReference(Border.BackgroundProperty, "Panel");
@@ -78,7 +86,7 @@ public partial class MainView
         SearchBox.GotKeyboardFocus += (_, _) => { if (SearchText.Length > 0 && _results.Count + 1 > 0) _popup.IsOpen = true; };
         SearchBox.LostKeyboardFocus += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
         {
-            if (!SearchBox.IsKeyboardFocusWithin && !Results.IsMouseOver) _popup.IsOpen = false;
+            if (!SearchBox.IsKeyboardFocusWithin && !Results.IsMouseOver && !_elsewhere.IsMouseOver) _popup.IsOpen = false;
         });
         SearchBox.PreviewKeyDown += (_, e) =>
         {
@@ -106,6 +114,16 @@ public partial class MainView
             }
         };
     }
+
+    /// <summary>This search again, over every section.</summary>
+    public void SearchEverywhere()
+    {
+        _allSections = true;
+        RunSearch();
+    }
+
+    /// <summary>"Show 3 more in Personal", when the other sections have matches too.</summary>
+    internal string? ElsewhereText => _elsewhere.Visibility == Visibility.Visible ? _elsewhere.Content as string : null;
 
     // for the self-test, which draws the drop-down without opening it on screen
     internal FrameworkElement SearchCard => (FrameworkElement)_popup.Child;
@@ -171,6 +189,7 @@ public partial class MainView
         if (q.Trim().Length == 0)
         {
             ++_searchSeq;
+            _allSections = false;   // the next search starts in this section again
             _results.Clear();
             _popup.IsOpen = false;
             return;
@@ -178,12 +197,19 @@ public partial class MainView
         var seq = ++_searchSeq;
         var terms = SearchEngine.Terms(q);
         var folderHits = FindFolders(terms);
+        var all = _allSections;
+        var scope = all ? null : Scope(elsewhere: false);
+        var rest = all ? null : Scope(elsewhere: true);
         Task.Run(() =>
         {
             if (seq != _searchSeq) return;
-            List<SearchHit> hits;
+            List<SearchHit> hits, others = [];
             double ms;
-            try { hits = _search.Search(q, 200, out ms); }
+            try
+            {
+                hits = _search.Search(q, 200, out ms, scope);
+                if (rest is not null && seq == _searchSeq) others = _search.Search(q, 100, out _, rest);
+            }
             catch { hits = []; ms = 0; }
             if (seq != _searchSeq) return;
             Dispatcher.BeginInvoke(DispatcherPriority.Normal, () =>
@@ -210,6 +236,9 @@ public partial class MainView
                 _resultsInfo.Text = (folderHits.Count == 0 ? "" : folderHits.Count == 1 ? "1 folder · " : $"{folderHits.Count} folders · ")
                     + (hits.Count == 0 && folderHits.Count == 0 ? "Nothing found" : hits.Count == 0 ? "no notes" : hits.Count == 1 ? "1 note" : hits.Count >= 200 ? "200+ notes" : $"{hits.Count} notes")
                     + $"  ·  {ms:0.0} ms" + (_results.Count > 0 ? "  ·  ↑↓ Enter to open" : "");
+                var where = others.Select(h => SectionOf(h.Cat)).Distinct().ToList();
+                _elsewhere.Content = $"Show {(others.Count >= 100 ? "100+" : others.Count)} more in {(where.Count == 1 ? SectionName(where[0]) : "other sections")}";
+                _elsewhere.Visibility = others.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
                 if (SearchBox.IsKeyboardFocusWithin) _popup.IsOpen = true;
             });
         });

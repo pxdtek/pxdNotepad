@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 using System.Windows;
@@ -128,6 +129,15 @@ public static class SelfTest
             using var e = new SearchEngine(path);
             Ok(e.Search("before tags", 5, out _).Count == 1, "its notes are still found after the upgrade");
         }
+        // After closing, the notes file alone holds everything (search still has its own connection open).
+        var alone = Path.Combine(AppPaths.DataDir, "alone.db");
+        using (var other = new SearchEngine(path))
+        {
+            using (var s = new NoteStore(path)) s.NewNote(null, "Written just before closing", "", "x");
+            File.Copy(path, alone);
+        }
+        using (var copy = new NoteStore(alone))
+            Ok(copy.Notes(null).Any(n => n.Title == "Written just before closing"), "a copy of the notes file taken after closing has the last edit");
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
     }
 
@@ -162,6 +172,20 @@ public static class SelfTest
         hits = e.Search("ke", 50, out var ms4);
         Ok(hits.Count > 0, $"a two-letter search (no index): {ms4:0.00} ms");
         Ok(ms1 < 50 && ms2 < 80, "searches well under a frame");
+        // Limited to a section: half the notes are in 300 folders of it.
+        var catIds = Enumerable.Range(0, 300).Select(_ => Db.NewId()).ToList();
+        using (var tx = s.Connection.BeginTransaction())
+        {
+            for (var i = 0; i < 300; i++) Db.Exec(s.Connection, "UPDATE notes SET cat=$c WHERE rid % 600 = $i", ("$c", catIds[i]), ("$i", i));
+            tx.Commit();
+        }
+        var inside = e.Search("router", 300, out var ms5, new SearchScope(catIds, false));
+        var outside = e.Search("router", 300, out var ms6, new SearchScope(catIds, true));
+        Ok(inside.Count == 300 && inside.All(h => h.Cat is not null) && outside.Count == 300 && outside.All(h => h.Cat is null), "a search in one section finds only what's in it, and the rest only what isn't");
+        Ok(ms5 < 250 && ms6 < 250, $"a common word within a section of 10,000 notes: {ms5:0.0} ms; outside it: {ms6:0.0} ms");
+        e.Search("zanzib", 50, out var ms7, new SearchScope(catIds, false));
+        e.Search("ke", 50, out var ms8, new SearchScope(catIds, false));
+        Ok(ms7 < 50 && ms8 < 150, $"a rare word: {ms7:0.0} ms; two letters: {ms8:0.0} ms");
         Db.Exec(s.Connection, "DELETE FROM notes");
     }
 
@@ -609,6 +633,189 @@ public static class SelfTest
         var spellRightAway = System.Windows.Controls.SpellCheck.GetIsEnabled(view.Editor);
         Pump(1100);
         Ok(!spellRightAway && System.Windows.Controls.SpellCheck.GetIsEnabled(view.Editor) == settings.SpellCheck, $"spell checking comes back on after a note opens (setting {settings.SpellCheck})");
+
+        // Sections: tabs above the list, each a whole set of folders and notes of its own.
+        {
+            List<SideNode> Shown() => [.. tree.Items.Cast<SideNode>()];
+            List<string> Names() => [.. Shown().SelectMany(r => r.Walk()).Select(x => x.Name)];
+            var tabs = (WrapPanel)view.FindName("SectionTabs");
+            List<System.Windows.Controls.Primitives.ToggleButton> TabsShown() => [.. tabs.Children.OfType<System.Windows.Controls.Primitives.ToggleButton>()];
+            string TabText() => string.Join("|", TabsShown().Select(b => ((TextBlock)b.Content).Text + (b.IsChecked == true ? "*" : "")));
+            view.OpenNote(id, []);
+            Pump(100);
+            Ok(TabText() == "Notes*" && tabs.Children.Count == 2, $"one section to start with, and a + ({TabText()})");
+            view.BuildTree();   // (earlier tests added notes behind its back)
+            var namesBefore = Names();
+            view.RenameSectionTo(null, "Work");
+            var personal = view.AddSection("Personal");
+            Pump(150);
+            Ok(TabText() == "Work|Personal*" && Shown().Count == 1 && Shown()[0].Kind == NodeKind.Trash && view.OpenNoteId is null, $"a new section comes up empty, with its own Trash ({TabText()})");
+            // what's made here stays here
+            view.NewNote();
+            view.SaveNow();
+            var mine = view.OpenNoteId!;
+            store.Save(mine, "Dentist zanzibar", "", "call the dentist zanzibar");
+            var house = store.AddCategory("House", personal);
+            var deepNote = store.NewNote(house.Id, "Boiler", "", "boiler serial zanzibar");
+            view.BuildTree();
+            Pump(100);
+            Ok(store.Load(mine)!.Cat == personal && Names().SequenceEqual(["House", "Boiler", "Dentist zanzibar", "Trash"]), $"a new note goes in the section shown ({string.Join(", ", Names())})");
+            view.OpenNote(deepNote, []);
+            Pump(150);
+            Shot(border, Path.Combine(outDir, "sections.png"));
+            view.ShowSection(null);
+            Pump(150);
+            Ok(TabText() == "Work*|Personal" && Names().SequenceEqual(namesBefore) && view.OpenNoteId == id, "switching back: the first section's folders and notes exactly as they were, with the note that was open");
+            view.ShowSection(personal);
+            Pump(100);
+            Ok(view.OpenNoteId == deepNote && Shown()[0].IsExpanded, "and Personal comes back with its own last note");
+            // a folder closed here stays closed, whatever happens in the other section
+            Shown()[0].IsExpanded = false;
+            view.ShowSection(null);
+            Pump(100);
+            view.SaveExpanded();
+            Ok(settings.Collapsed.Contains(house.Id), "closed folders are remembered for every section, not just the one shown");
+            settings.SectionNotes.Remove(personal);
+            view.ShowSection(personal);
+            Pump(100);
+            Ok(!Shown()[0].IsExpanded, "so it's still closed on coming back");
+            // Trash is the section's own
+            store.Trash(mine, true);
+            var workTrash = store.NewNote(null, "Work rubbish", "", "x");
+            store.Trash(workTrash, true);
+            view.BuildTree();
+            Ok(Shown()[^1].Children.Select(c => c.Id).SequenceEqual([mine]), "Trash holds this section's notes only");
+            store.EmptyTrash([.. Shown()[^1].Children.Select(c => c.Id)]);
+            Ok(store.Load(mine) is null && store.Load(workTrash) is { Trashed: true }, "emptying it leaves the other section's Trash alone");
+            store.Purge(workTrash);
+            // search: this section, with a count of what's elsewhere
+            var workHit = store.NewNote(null, "Zanzibar office", "", "zanzibar branch");
+            view.BuildTree();
+            view.SearchBox.Text = "zanzibar";
+            Pump(300);
+            var found = view.Results.Items.Cast<NoteItem>().Select(i => i.Id).ToList();
+            Ok(found.SequenceEqual([deepNote]) && view.ElsewhereText == "Show 1 more in Work", $"search stays in this section ({found.Count} found; \"{view.ElsewhereText}\")");
+            view.SearchEverywhere();
+            Pump(300);
+            var items = view.Results.Items.Cast<NoteItem>().ToList();
+            Ok(items.Count == 2 && items.First(i => i.Id == workHit).Place == "Work" && items.First(i => i.Id == deepNote).Place == "House" && view.ElsewhereText is null, "asked for, the others show too, with their section named");
+            view.OpenNote(workHit, ["zanzibar"]);
+            Pump(150);
+            Ok(view.CurrentSection is null && TabText() == "Work*|Personal", "opening one of them brings up its section");
+            view.SearchBox.Text = "";
+            view.SearchBox.Text = "boiler";
+            Pump(300);
+            Ok(view.Results.Items.Count == 0 && view.ElsewhereText == "Show 1 more in Personal", "the next search starts in the section shown again");
+            view.SearchBox.Text = "";
+            // Tags belong to a section: its own are listed, the others' are a level down, and any can be used anywhere.
+            {
+                static List<string> Heads(ItemsControl m) => [.. m.Items.OfType<MenuItem>().Select(i => i.Header + (i.IsChecked ? "*" : ""))];
+                static void Press(ItemsControl m, string head) => m.Items.OfType<MenuItem>().First(i => (string)i.Header == head).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                SideNode At(string rid) => Shown().SelectMany(r => r.Walk()).First(x => x.Id == rid);
+                var ours = new TagStore(store.Connection).All();
+                Ok(ours.Count > 1 && ours.All(t => MainView.HomeOf(t, view.Sections) is null), $"tags from before sections are the first section's ({ours.Count})");
+                view.ShowSection(personal);
+                Pump(50);
+                var menu = view.TagsMenu(At(deepNote));
+                Ok(Heads(menu).SequenceEqual(["From Work", "Make a tag…"]), $"a new section has no tags of its own; the other's are one level down ({string.Join(", ", Heads(menu))})");
+                Ok(Heads((MenuItem)menu.Items[0]).Count == ours.Count, "all of them are there");
+                var gym = tags.Add("Gym", "heart", "#34C759", null, personal);
+                var sameName = tags.Add(ours[0].Name, "star", "#AF52DE", null, personal);
+                view.BuildTree();
+                menu = view.TagsMenu(At(deepNote));
+                Ok(Heads(menu).Order().SequenceEqual(new[] { "Gym", ours[0].Name, "From Work", "New or edit tags…" }.Order()), $"its own tags come first, and may share a name with another section's ({string.Join(", ", Heads(menu))})");
+                Press((MenuItem)menu.Items.OfType<MenuItem>().First(i => (string)i.Header == "From Work"), ours[1].Name);
+                Ok(tags.TagsOf(deepNote).SequenceEqual([ours[1].Id]) && At(deepNote).TagIcons.Single().Name == ours[1].Name, "another section's tag can be used: its icon shows on the note");
+                menu = view.TagsMenu(At(deepNote));
+                Ok(Heads(menu).Contains(ours[1].Name + "*") && !Heads((MenuItem)menu.Items.OfType<MenuItem>().First(i => (string)i.Header == "From Work")).Contains(ours[1].Name), "once used it's listed with the note's own, so it can come off");
+                view.SearchBox.Text = ours[1].Name;
+                Pump(300);
+                Ok(view.Results.Items.Cast<NoteItem>().Any(i => i.Id == deepNote), "and searching it here finds the note");
+                view.SearchBox.Text = "";
+                Press(menu, ours[1].Name);
+                Ok(tags.TagsOf(deepNote).Length == 0, "taken off again");
+                view.ShowSection(null);
+                Pump(50);
+                menu = view.TagsMenu(At(id));
+                Ok(ours.All(t => Heads(menu).Any(h => h.TrimEnd('*') == t.Name)) && !Heads(menu).Contains("Gym") && Heads(menu).Contains("From Personal"), "the first section lists its own, with Personal's a level down");
+                // the tag manager
+                var m = new TagsWindow(tags, view.Sections, personal);
+                Ok(m.Rows.Select(r => r.Tag is null ? "[" + r.Name.Trim('▸', '▾', ' ') + "]" : r.Name).Order().SequenceEqual(new[] { "Gym", ours[0].Name, "[Work tags]" }.Order()) && m.Rows[^1].Tag is null, "the tag manager shows the section's tags, with the other's folded away");
+                m.Unfold("", true);
+                Ok(m.Rows.Count == 3 + ours.Count, "and unfolds them when asked");
+                var mc = (UIElement)m.Content;
+                m.Content = null;
+                var mh = new Border { Child = mc };
+                mh.SetResourceReference(Border.BackgroundProperty, "WindowBg");
+                using (Host(mh, 760, 640)) { Pump(250); Shot(mh, Path.Combine(outDir, "tags-sections.png")); }
+                m.Close();
+                // moving a tag to the other section leaves it on its notes
+                tags.Toggle(deepNote, gym.Id);
+                tags.Update(gym.Id, "Gym", "heart", "#34C759", null, "");
+                view.BuildTree();
+                Ok(Heads(view.TagsMenu(At(id))).Contains("Gym") && tags.TagsOf(deepNote).SequenceEqual([gym.Id]), "a tag can be moved to the other section; notes that have it keep it");
+                tags.Update(gym.Id, "Gym", "heart", "#34C759", null);
+                Ok(tags.All().First(t => t.Id == gym.Id).Sec == "", "changing a tag otherwise leaves it where it is");
+                tags.Delete(gym.Id);
+                tags.Delete(sameName.Id);
+                view.BuildTree();
+            }
+            // moving notes and folders across
+            SideNode Row(string rid) => Shown().SelectMany(r => r.Walk()).First(x => x.Id == rid);
+            view.MoveToSection(Row(workHit), personal);
+            Pump(100);
+            Ok(store.Load(workHit)!.Cat == personal && view.CurrentSection is null && view.OpenNoteId is null, "a note moved to the other section leaves this one");
+            var recipes = Shown().First(r => r.Name == "Recipes").Id;
+            var soup = store.NewNote(recipes, "Soup", "", "soup");
+            view.BuildTree();
+            view.MoveToSection(Row(recipes), personal);
+            Pump(50);
+            Ok(!Names().Contains("Recipes") && !Names().Contains("Soup"), "a whole folder too, with its notes");
+            view.ShowSection(personal);
+            Pump(100);
+            Ok(Names().Contains("Recipes") && Names().Contains("Soup") && Names().Contains("Zanzibar office"), "they're in the other one");
+            // a folder becomes a section, and back
+            view.FolderToSection(recipes);
+            Pump(100);
+            Ok(view.CurrentSection == recipes && Names().SequenceEqual(["Soup", "Trash"]) && TabText() == "Work|Personal|Recipes*", $"a folder can be made a section ({TabText()})");
+            view.MoveSectionTab(recipes, -1);
+            view.MoveSectionTab(recipes, -1);
+            Ok(TabText() == "Recipes*|Work|Personal", $"tabs move left and right, the first one too ({TabText()})");
+            view.SectionToFolder(recipes);
+            Pump(100);
+            Ok(view.CurrentSection is null && TabText() == "Work*|Personal" && Names().Contains("Recipes") && Names().Contains("Soup"), "and a section can go back to being a folder: nothing is lost");
+            // the row of tabs: beside the buttons when they fit, above them when the sidebar is narrow
+            var header = (SideHeader)tabs.Parent;
+            var buttons = (FrameworkElement)header.Children[1];
+            double ButtonsTop() => buttons.TranslatePoint(new Point(), header).Y - tabs.TranslatePoint(new Point(), header).Y;
+            ((ColumnDefinition)view.FindName("SideCol")).Width = new GridLength(270);
+            Pump(100);
+            var wide = ButtonsTop();
+            ((ColumnDefinition)view.FindName("SideCol")).Width = new GridLength(200);
+            Pump(100);
+            Ok(Math.Abs(wide) < 6 && ButtonsTop() > 20 && buttons.ActualWidth <= 200, $"tabs beside the buttons when there's room, above them when not ({wide:0}, {ButtonsTop():0})");
+            Shot(border, Path.Combine(outDir, "sections-narrow.png"));
+            ((ColumnDefinition)view.FindName("SideCol")).Width = new GridLength(270);
+            Pump(100);
+            Shot(border, Path.Combine(outDir, "sections-wide.png"));
+            // a restart comes back to the section and note it was left on
+            view.ShowSection(personal);
+            view.OpenNote(workHit, []);
+            view.SaveLayout();
+            var again = new MainView(store, AppSettings.Load());
+            Ok(again.CurrentSection == personal && again.OpenNoteId == workHit, "a restart comes back to the same section and note");
+            ImageBox.Store = view.ImagesStore;
+            // put everything back for the tests that follow
+            view.ShowSection(null);
+            foreach (var x in new[] { deepNote, workHit, soup }) store.Purge(x);
+            store.DeleteCategory(house.Id);
+            store.SetSection(personal, false);
+            store.DeleteCategory(personal);
+            view.BuildTree();
+            view.OpenNote(id, []);
+            Pump(100);
+            Ok(view.Sections.Count == 1, "one section again");
+        }
 
         // Where you left off: a note reopens on its tab, caret and scroll; each tab keeps its own place.
         {
@@ -1284,6 +1491,74 @@ public static class SelfTest
         await syncA.SyncNowAsync();
         await syncB.SyncNowAsync();
         Ok(b.Load(nid)?.Trashed == true, "sync: trashing reaches B");
+
+        // Sections reach the other PC: their names, order, and what's in them.
+        var sec = a.AddSection("Personal");
+        a.RenameSection(null, "Work");
+        a.MoveSection(sec, -1);
+        var inSec = a.NewNote(sec, "Private", "", "private");
+        await syncA.SyncNowAsync();
+        await syncB.SyncNowAsync();
+        Ok(string.Join("|", b.Sections().Select(x => x.Name)) == "Personal|Work" && b.Load(inSec)?.Cat == sec && b.Categories().First(x => x.Id == sec).Section,
+            $"sync: sections, their names and order reach B ({string.Join("|", b.Sections().Select(x => x.Name))})");
+
+        // A PC with an older version (no sections) renames that folder: its record doesn't say it's a section.
+        {
+            var keys = new SyncKeys(key);
+            using var http = new HttpClient();
+            http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", keys.Auth);
+            async Task OldPush(string name, long updated)
+            {
+                var srv = Convert.ToInt64(Db.Scalar(b.Connection, "SELECT srv FROM categories WHERE id=$id", ("$id", sec)));
+                var rec = JsonSerializer.SerializeToUtf8Bytes(new Dictionary<string, object?> { ["k"] = "c", ["id"] = sec, ["parent"] = null, ["name"] = name, ["sort"] = 0.0, ["updated"] = updated, ["deleted"] = false, ["tags"] = "" });
+                var body = JsonSerializer.Serialize(new { items = new[] { new { id = "c_" + sec, @base = srv, data = keys.Encrypt("c_" + sec, rec) } } });
+                using var res = await http.PostAsync(server + "/n/v1/changes", new StringContent(body, Encoding.UTF8, "application/json"));
+                Ok(res.IsSuccessStatusCode && (await res.Content.ReadAsStringAsync()).Contains("c_" + sec), "sync: (an older PC sent its folder record)");
+            }
+            async Task<bool> FreshPcSeesSection()
+            {
+                var dbC = Path.Combine(AppPaths.DataDir, "c" + Guid.NewGuid().ToString("N")[..6] + ".db");
+                using var fresh = new NoteStore(dbC);
+                using var syncC = new SyncService(dbC, () => (server, key));
+                await syncC.SyncNowAsync();
+                return fresh.Categories().Any(x => x.Id == sec && x.Section) && fresh.Sections().Count == 2;
+            }
+            await OldPush("My own", Db.Now() + 5);
+            await syncB.SyncNowAsync();
+            await syncA.SyncNowAsync();
+            Ok(a.Sections().Any(x => x.Id == sec && x.Name == "My own") && b.Sections().Any(x => x.Id == sec), "sync: an older PC's rename arrives and it's still a section");
+            Ok(await FreshPcSeesSection(), "sync: and a brand-new PC gets it as a section");
+            // it sends the same edit again without the flag (as it would after joining afresh)
+            await OldPush("My own", Convert.ToInt64(Db.Scalar(b.Connection, "SELECT updated FROM categories WHERE id=$id", ("$id", sec))));
+            await syncA.SyncNowAsync();
+            await syncB.SyncNowAsync();
+            Ok(await FreshPcSeesSection(), "sync: the flag survives an older PC sending everything again");
+        }
+        // A tag's section travels too, and survives an older PC changing the tag.
+        {
+            var mineTag = tagsA.Add("Gym", "heart", "#34C759", null, sec);
+            await syncA.SyncNowAsync();
+            await syncB.SyncNowAsync();
+            Ok(tagsB.All().First(t => t.Id == mineTag.Id).Sec == sec && tagsB.All().First(t => t.Id == star.Id).Sec == "", "sync: which section a tag belongs to reaches B");
+            var keys = new SyncKeys(key);
+            using var http = new HttpClient();
+            http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", keys.Auth);
+            var srv = Convert.ToInt64(Db.Scalar(b.Connection, "SELECT srv FROM tags WHERE id=$id", ("$id", mineTag.Id)));
+            var rec = JsonSerializer.SerializeToUtf8Bytes(new Dictionary<string, object?> { ["k"] = "t", ["id"] = mineTag.Id, ["name"] = "Gym 2", ["glyph"] = "heart", ["color"] = "#34C759", ["png"] = null, ["sort"] = 1.0, ["updated"] = Db.Now() + 5, ["deleted"] = false });
+            var body = JsonSerializer.Serialize(new { items = new[] { new { id = "t_" + mineTag.Id, @base = srv, data = keys.Encrypt("t_" + mineTag.Id, rec) } } });
+            using (var res = await http.PostAsync(server + "/n/v1/changes", new StringContent(body, Encoding.UTF8, "application/json")))
+                Ok(res.IsSuccessStatusCode, "sync: (an older PC renamed the tag)");
+            await syncA.SyncNowAsync();
+            var dbD = Path.Combine(AppPaths.DataDir, "d.db");
+            using var fresh = new NoteStore(dbD);
+            using var syncD = new SyncService(dbD, () => (server, key));
+            await syncD.SyncNowAsync();
+            Ok(tagsA.All().First(t => t.Id == mineTag.Id) is { Name: "Gym 2" } ta && ta.Sec == sec && new TagStore(fresh.Connection).All().First(t => t.Id == mineTag.Id).Sec == sec, "sync: it's renamed, and still that section's, on a brand-new PC too");
+        }
+        b.SetSection(sec, false);
+        await syncB.SyncNowAsync();
+        await syncA.SyncNowAsync();
+        Ok(a.Sections().Count == 1 && a.Categories().Any(x => x.Id == sec && !x.Section) && a.Load(inSec)?.Cat == sec, "sync: turning it back into a folder reaches A, with its notes");
 
         // Search on B finds what came from A.
         using var se = new SearchEngine(dbB);

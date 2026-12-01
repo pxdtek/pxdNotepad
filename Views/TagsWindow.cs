@@ -22,6 +22,10 @@ public sealed class TagsWindow : Window
     private readonly Button _save = new() { Content = "Create tag", MinWidth = 110 };
     private readonly Button _delete = new() { Content = "Delete tag", MinWidth = 100 };
     private readonly Button _show = new() { Content = "Show its notes", Margin = new Thickness(8, 0, 0, 0) };
+    private readonly IReadOnlyList<Section> _sections;
+    private readonly string? _section;
+    private readonly HashSet<string> _opened = [];
+    private readonly ComboBox _home = new() { Width = 220, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 0) };
     private string? _editing;
     private ToggleButton _custom = null!;
     private string _glyph = "heart", _color = "#FF3B30";
@@ -31,9 +35,13 @@ public sealed class TagsWindow : Window
     public string? SearchFor { get; private set; }
     public bool Changed { get; private set; }
 
-    public TagsWindow(TagStore tags)
+    /// <summary>The tags of one section; the other sections' are folded away under their names.</summary>
+    public TagsWindow(TagStore tags, IReadOnlyList<Section>? sections = null, string? section = null)
     {
         _tags = tags;
+        _sections = sections ?? [new Section(null, NoteStore.MainName, 0)];
+        _section = section;
+        foreach (var s in _sections) _home.Items.Add(s.Name);
         Width = 760;
         Height = 560;
         MinWidth = 640;
@@ -43,13 +51,24 @@ public sealed class TagsWindow : Window
 
         // left: the tags
         _list.ItemTemplate = RowTemplate();
-        _list.SelectionChanged += (_, _) => { if (_list.SelectedItem is Row r) Edit(r.Tag); };
+        _list.SelectionChanged += (_, _) =>
+        {
+            if (_list.SelectedItem is not Row r) return;
+            if (r.Tag is { } t) { Edit(t); return; }
+            // another section's name: show or fold away its tags
+            _list.SelectedItem = null;
+            var key = r.Section ?? "";
+            Dispatcher.BeginInvoke(() =>
+            {
+                Unfold(key, !_opened.Contains(key));
+            });
+        };
         var newTag = new Button { Content = "+ New tag", HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(10, 8, 10, 10) };
         newTag.Click += (_, _) => { _list.SelectedItem = null; Edit(null); _name.Focus(); };
         var left = new DockPanel();
         DockPanel.SetDock(newTag, Dock.Bottom);
         left.Children.Add(newTag);
-        var listHead = Label("TAGS");
+        var listHead = Label(_sections.Count > 1 ? (NameOf(section) + " tags").ToUpperInvariant() : "TAGS");
         listHead.Margin = new Thickness(14, 12, 0, 4);
         DockPanel.SetDock(listHead, Dock.Top);
         left.Children.Add(listHead);
@@ -125,6 +144,13 @@ public sealed class TagsWindow : Window
         or.Margin = new Thickness(0, 14, 0, 0);
         form.Children.Add(or);
         form.Children.Add(fileRow);
+        if (_sections.Count > 1)
+        {
+            var homeLabel = Label("BELONGS TO (WHERE IT'S LISTED)");
+            homeLabel.Margin = new Thickness(0, 16, 0, 0);
+            form.Children.Add(homeLabel);
+            form.Children.Add(_home);
+        }
         form.Children.Add(buttons);
         var scroll = new ScrollViewer { Content = form, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
 
@@ -139,7 +165,22 @@ public sealed class TagsWindow : Window
         Edit(null);
     }
 
-    private sealed record Row(Tag Tag, ImageSource Icon, string Name, string Count);
+    /// <summary>A tag, or (no tag) another section's name, which shows or folds away its tags.</summary>
+    internal sealed record Row(Tag? Tag, ImageSource? Icon, string Name, string Count, string? Section = null)
+    {
+        public Visibility IconShown => Tag is null ? Visibility.Collapsed : Visibility.Visible;
+        public double Shade => Tag is null ? 0.75 : 1;
+    }
+
+    private string NameOf(string? section) => _sections.FirstOrDefault(s => s.Id == section)?.Name ?? NoteStore.MainName;
+    internal IReadOnlyList<Row> Rows => [.. _list.Items.Cast<Row>()];
+
+    /// <summary>Shows or folds away another section's tags.</summary>
+    internal void Unfold(string section, bool on)
+    {
+        if (on) _opened.Add(section); else _opened.Remove(section);
+        Load(null);
+    }
 
     private static DataTemplate RowTemplate()
     {
@@ -153,11 +194,13 @@ public sealed class TagsWindow : Window
         count.SetValue(TextBlock.VerticalAlignmentProperty, VerticalAlignment.Center);
         var img = new FrameworkElementFactory(typeof(Image));
         img.SetBinding(Image.SourceProperty, new System.Windows.Data.Binding(nameof(Row.Icon)));
+        img.SetBinding(VisibilityProperty, new System.Windows.Data.Binding(nameof(Row.IconShown)));
         img.SetValue(WidthProperty, 16.0);
         img.SetValue(HeightProperty, 16.0);
         img.SetValue(MarginProperty, new Thickness(0, 0, 9, 0));
         var name = new FrameworkElementFactory(typeof(TextBlock));
         name.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding(nameof(Row.Name)));
+        name.SetBinding(OpacityProperty, new System.Windows.Data.Binding(nameof(Row.Shade)));
         name.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis);
         name.SetValue(TextBlock.VerticalAlignmentProperty, VerticalAlignment.Center);
         dock.AppendChild(count);
@@ -183,13 +226,25 @@ public sealed class TagsWindow : Window
 
     private void Load(string? select)
     {
-        var rows = _tags.All().Select(t =>
+        var tags = _tags.All();
+        Row Of(Tag t)
         {
             var n = _tags.CountNotes(t.Id);
-            return new Row(t, TagIcons.For(t), t.Name, n == 0 ? "" : n.ToString());
-        }).ToList();
+            return new Row(t, TagIcons.For(t), t.Name, n == 0 ? "" : n.ToString(), MainView.HomeOf(t, _sections));
+        }
+        // a tag just moved to another section: that one is unfolded, so it can still be seen
+        if (select is not null && tags.FirstOrDefault(t => t.Id == select) is { } sel && MainView.HomeOf(sel, _sections) is var home && home != _section) _opened.Add(home ?? "");
+        var rows = tags.Where(t => MainView.HomeOf(t, _sections) == _section).Select(Of).ToList();
+        foreach (var s in _sections.Where(s => s.Id != _section))
+        {
+            var theirs = tags.Where(t => MainView.HomeOf(t, _sections) == s.Id).ToList();
+            if (theirs.Count == 0) continue;
+            var open = _opened.Contains(s.Id ?? "");
+            rows.Add(new Row(null, null, (open ? "▾  " : "▸  ") + s.Name + " tags", theirs.Count.ToString(), s.Id));
+            if (open) rows.AddRange(theirs.Select(Of));
+        }
         _list.ItemsSource = rows;
-        if (select is not null) _list.SelectedItem = rows.FirstOrDefault(r => r.Tag.Id == select);
+        if (select is not null) _list.SelectedItem = rows.FirstOrDefault(r => r.Tag?.Id == select);
     }
 
     private void Edit(Tag? t)
@@ -199,6 +254,8 @@ public sealed class TagsWindow : Window
         _glyph = t is null || t.Glyph.Length == 0 ? "heart" : t.Glyph;
         _color = t is null || t.Color.Length == 0 ? "#FF3B30" : t.Color;
         _png = t?.Png;
+        var home = t is null ? _section : MainView.HomeOf(t, _sections);
+        _home.SelectedIndex = Math.Max(0, _sections.ToList().FindIndex(s => s.Id == home));
         _heading.Text = t is null ? "NEW TAG" : "EDIT TAG";
         _save.Content = t is null ? "Create tag" : "Save changes";
         _delete.Visibility = t is null ? Visibility.Collapsed : Visibility.Visible;
@@ -252,14 +309,16 @@ public sealed class TagsWindow : Window
     {
         var name = _name.Text.Trim();
         if (name.Length == 0) { _name.Focus(); return; }
-        if (_tags.All().Any(t => t.Id != _editing && string.Equals(t.Name, name, StringComparison.CurrentCultureIgnoreCase)))
+        // Each section has its own names: two sections can both have an "Important".
+        var home = _sections[Math.Max(0, _home.SelectedIndex)].Id;
+        if (_tags.All().Any(t => t.Id != _editing && MainView.HomeOf(t, _sections) == home && string.Equals(t.Name, name, StringComparison.CurrentCultureIgnoreCase)))
         {
-            Dialogs.Info(this, "Tags", $"There's already a tag called \"{name}\".");
+            Dialogs.Info(this, "Tags", $"There's already a tag called \"{name}\"{(_sections.Count > 1 ? " in " + NameOf(home) : "")}.");
             return;
         }
         string id;
-        if (_editing is null) id = _tags.Add(name, _png is null ? _glyph : "", _png is null ? _color : "", _png).Id;
-        else { _tags.Update(_editing, name, _png is null ? _glyph : "", _png is null ? _color : "", _png); id = _editing; }
+        if (_editing is null) id = _tags.Add(name, _png is null ? _glyph : "", _png is null ? _color : "", _png, home ?? "").Id;
+        else { _tags.Update(_editing, name, _png is null ? _glyph : "", _png is null ? _color : "", _png, home ?? ""); id = _editing; }
         Changed = true;
         TagIcons.Forget();
         Load(id);

@@ -110,7 +110,7 @@ public partial class MainView
         foreach (var line in text.Replace("\r\n", "\n").Split('\n'))
             doc.Blocks.Add(new Paragraph(new Run(line)));
         var json = pxdNotepad.Editor.DocSerializer.Write(doc, null, out var plain);
-        var id = _store.NewNote(null, System.IO.Path.GetFileNameWithoutExtension(_file.Path), json, plain);
+        var id = _store.NewNote(_section, System.IO.Path.GetFileNameWithoutExtension(_file.Path), json, plain);
         _file = null;
         BuildTree();
         OpenNote(id, []);

@@ -96,6 +96,7 @@ public partial class MainView : UserControl
         // Today's size for the growth chart: it measures the whole file, so it waits until the window is up and idle.
         Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, () => { try { _store.RecordUsage(); } catch { /* history only */ } });
         BuildSearch();
+        _section = settings.Section;
         BuildTree();
         if (settings.LastNote is { } last && _store.Load(last) is { Trashed: false })
             OpenNote(last, []);
@@ -108,7 +109,7 @@ public partial class MainView : UserControl
         RememberSpot();
         SaveNow();
         if (_settings.SidebarOpen && !_settings.Focus && SideCol.ActualWidth > 50) _settings.SideWidth = SideCol.ActualWidth;
-        _settings.Collapsed = _roots.SelectMany(r => r.Walk()).Where(n => n.Kind != NodeKind.Note && !n.IsExpanded).Select(n => n.Id).ToList();
+        _settings.Collapsed = CollapsedNow();
         _settings.Save();
     }
 
@@ -214,9 +215,9 @@ public partial class MainView : UserControl
         bool Expanded(string id) => expandedNow?.TryGetValue(id, out var e) == true ? e : !_settings.Collapsed.Contains(id);
 
         _tagById = _tags.All().ToDictionary(t => t.Id);
-        var cats = _store.Categories();
+        LoadSections();
+        var cats = _cats.Values.ToList();
         var byParent = cats.GroupBy(c => c.Parent ?? "").ToDictionary(g => g.Key, g => g.OrderBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase).ToList());
-        var known = cats.Select(c => c.Id).ToHashSet();
         void Add(Category c, SideNode? parent, ICollection<SideNode> into, int depth)
         {
             if (depth > 40) return;
@@ -226,12 +227,14 @@ public partial class MainView : UserControl
             if (byParent.TryGetValue(c.Id, out var kids))
                 foreach (var k in kids) Add(k, n, n.Children, depth + 1);
         }
-        // Top level: no parent, or a parent that's gone (deleted on another PC).
-        foreach (var c in cats.Where(c => c.Parent is null || !known.Contains(c.Parent)).OrderBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase))
+        // Only the section shown. Its top level: straight under the section's own folder; in the first section, folders
+        // with no parent or one that's gone (deleted on another PC), other than the sections themselves.
+        bool Top(Category c) => _section is not null ? c.Parent == _section : (c.Parent is null || !_known.Contains(c.Parent)) && !NoteStore.IsSection(c, _known);
+        foreach (var c in cats.Where(Top).OrderBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase))
             Add(c, null, _roots, 0);
 
         // Notes go after their folder's sub-folders, A to Z (so they don't jump around while you type).
-        foreach (var r in _store.Notes(null).OrderBy(r => Title(r.Title), StringComparer.CurrentCultureIgnoreCase))
+        foreach (var r in _store.Notes(null).Where(r => SectionOf(r.Cat) == _section).OrderBy(r => Title(r.Title), StringComparer.CurrentCultureIgnoreCase))
         {
             var parent = r.Cat is not null && _folders.TryGetValue(r.Cat, out var f) ? f : null;
             var n = new SideNode(NodeKind.Note, r.Id, Title(r.Title), parent) { Updated = r.Updated, Preview = r.Preview, TagIcons = Chips(r.Tags) };
@@ -240,7 +243,7 @@ public partial class MainView : UserControl
         }
 
         _trash = new SideNode(NodeKind.Trash, SideNode.TrashId, "Trash", null);
-        foreach (var r in _store.Notes(null, trash: true))
+        foreach (var r in _store.Notes(null, trash: true).Where(r => SectionOf(r.Cat) == _section))
         {
             var n = new SideNode(NodeKind.Note, r.Id, Title(r.Title), _trash) { Updated = r.Updated, Preview = r.Preview, TagIcons = Chips(r.Tags) };
             _trash.Children.Add(n);
@@ -262,6 +265,7 @@ public partial class MainView : UserControl
             };
         }
         UpdateCollapseButton();
+        BuildSectionTabs();
 
         var pick = (_openId is not null && _notes.TryGetValue(_openId, out var open) ? open : null)
                    ?? (selectedId is not null ? (_folders.GetValueOrDefault(selectedId) ?? _notes.GetValueOrDefault(selectedId)) : null);
@@ -281,18 +285,25 @@ public partial class MainView : UserControl
     /// <summary>The tag manager; afterwards the tree shows any changed icons.</summary>
     public void OpenTags()
     {
-        var w = new TagsWindow(_tags) { Owner = Owner };
+        var w = new TagsWindow(_tags, _sections, _section) { Owner = Owner };
         w.ShowDialog();
         if (w.Changed) BuildTree();
         if (w.SearchFor is { Length: > 0 } s) { SearchBox.Text = s; FocusSearch(); }
     }
 
-    private MenuItem TagsMenu(SideNode n)
+    /// <summary>The section a tag belongs to (a section that's gone: the first one).</summary>
+    public static string? HomeOf(Tag t, IReadOnlyList<Section> sections) => sections.Any(s => s.Id == t.Sec) ? t.Sec : null;
+
+    /// <summary>
+    /// Tags for a note or folder: this section's, and any from elsewhere it already has (so they can come off). The
+    /// other sections' tags are there to use, one level down.
+    /// </summary>
+    internal MenuItem TagsMenu(SideNode n)
     {
         var menu = new MenuItem { Header = "Tags" };
         var folder = n.IsFolder;
         var on = folder ? _tags.TagsOfFolder(n.Id) : _tags.TagsOf(n.Id);
-        foreach (var t in _tagById.Values.OrderBy(t => t.Name, StringComparer.CurrentCultureIgnoreCase))
+        void Add(ItemsControl into, Tag t)
         {
             var i = new MenuItem { Header = t.Name, IsCheckable = true, IsChecked = on.Contains(t.Id), Icon = new Image { Source = TagIcons.For(t), Width = 16, Height = 16 }, StaysOpenOnClick = true };
             i.Click += (_, _) =>
@@ -301,10 +312,21 @@ public partial class MainView : UserControl
                 n.TagIcons = Chips(string.Join(' ', folder ? _tags.TagsOfFolder(n.Id) : _tags.TagsOf(n.Id)));
                 if (SearchText.Length > 0) RunSearch();
             };
-            menu.Items.Add(i);
+            into.Items.Add(i);
+        }
+        var tags = _tagById.Values.OrderBy(t => t.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+        foreach (var t in tags.Where(t => HomeOf(t, _sections) == _section || on.Contains(t.Id))) Add(menu, t);
+        foreach (var s in _sections.Where(s => s.Id != _section))
+        {
+            var theirs = tags.Where(t => HomeOf(t, _sections) == s.Id && !on.Contains(t.Id)).ToList();   // (those it has are listed above)
+            if (theirs.Count == 0) continue;
+            var more = new MenuItem { Header = $"From {s.Name}" };
+            foreach (var t in theirs) Add(more, t);
+            if (menu.Items.Count > 0 && menu.Items[^1] is not MenuItem { HasItems: true }) menu.Items.Add(new Separator());
+            menu.Items.Add(more);
         }
         if (menu.Items.Count > 0) menu.Items.Add(new Separator());
-        var manage = new MenuItem { Header = _tagById.Count == 0 ? "Make a tag…" : "New or edit tags…" };
+        var manage = new MenuItem { Header = tags.All(t => HomeOf(t, _sections) != _section) ? "Make a tag…" : "New or edit tags…" };
         manage.Click += (_, _) => OpenTags();
         menu.Items.Add(manage);
         return menu;
@@ -432,7 +454,7 @@ public partial class MainView : UserControl
     /// <summary>Which folders are closed, saved right away (not just when the app closes).</summary>
     public void SaveExpanded()
     {
-        _settings.Collapsed = _roots.SelectMany(r => r.Walk()).Where(n => n.Kind != NodeKind.Note && !n.IsExpanded).Select(n => n.Id).ToList();
+        _settings.Collapsed = CollapsedNow();
         _settings.Save();
     }
 
@@ -500,6 +522,7 @@ public partial class MainView : UserControl
             Item(m, "Rename…", () => Rename(n), "F2");
             m.Items.Add(TagsMenu(n));
             m.Items.Add(MoveMenu(n));
+            Item(m, "Make this a section", () => FolderToSection(n.Id));
             Item(m, "Delete folder…", () => DeleteFolder(n), "Del");
             return m;
         }
@@ -539,18 +562,29 @@ public partial class MainView : UserControl
             if (n.IsFolder && f.Walk().Contains(n)) continue;   // not into itself
             Add(new string(' ', f.Depth * 3) + f.Name, f.Id);
         }
+        if (_sections.Count > 1) move.Items.Add(new Separator());
+        foreach (var s in _sections.Where(s => s.Id != _section))
+        {
+            var i = new MenuItem { Header = "Section: " + s.Name };
+            i.Click += (_, _) => MoveToSection(n, s.Id);
+            move.Items.Add(i);
+        }
         return move;
     }
 
-    private void MoveTo(SideNode n, string? folder)
+    private void MoveTo(SideNode n, string? folder) => MoveTo(n, folder, _section);
+
+    /// <summary>Moves a note or folder into a folder, or (no folder) to the top level of a section.</summary>
+    private void MoveTo(SideNode n, string? folder, string? section)
     {
         SaveNow();
+        var target = folder ?? section;
         if (n.IsNote)
         {
             if (_store.Load(n.Id)?.Trashed == true) _store.Trash(n.Id, false);
-            _store.MoveNote(n.Id, folder);
+            _store.MoveNote(n.Id, target);
         }
-        else if (n.IsFolder && !_store.MoveCategory(n.Id, folder)) return;
+        else if (n.IsFolder && !_store.MoveCategory(n.Id, target)) return;
         if (folder is not null && _folders.TryGetValue(folder, out var f)) f.IsExpanded = true;
         BuildTree();
         if (n.IsNote && n.Id == _openId) UpdateMeta();
@@ -561,7 +595,7 @@ public partial class MainView : UserControl
         var where = parent is not null && _folders.TryGetValue(parent, out var p) ? $" inside {p.Name}" : "";
         var name = Dialogs.Prompt(Owner, parent is null ? "New folder" : "New sub-folder", $"Name the new folder{where}:", "", "Create");
         if (name is null) return;
-        var c = _store.AddCategory(name, parent);
+        var c = _store.AddCategory(name, parent ?? _section);
         if (parent is not null && _folders.TryGetValue(parent, out var pn)) pn.IsExpanded = true;
         BuildTree();
         if (_folders.TryGetValue(c.Id, out var node)) Reveal(node);
@@ -592,7 +626,7 @@ public partial class MainView : UserControl
         if (count == 0) return;
         if (!Dialogs.Confirm(Owner, "Empty trash", $"Delete the {count} note{(count == 1 ? "" : "s")} in Trash for good? This can't be undone (on any PC that syncs).", "Delete for good", danger: true))
             return;
-        _store.EmptyTrash();
+        _store.EmptyTrash([.. _trash!.Children.Select(n => n.Id)]);   // this section's Trash only
         if (_openId is not null && _store.Load(_openId) is null) CloseNote();
         BuildTree();
     }
@@ -606,8 +640,6 @@ public partial class MainView : UserControl
         if ((now - t).TotalDays < 7) return t.ToString("dddd");
         return t.Year == now.Year ? t.ToString("MMM d") : t.ToString("MMM d, yyyy");
     }
-
-    private string FolderPath(string? cat) => cat is not null && _folders.TryGetValue(cat, out var n) ? n.Path : "Top level";
 
     private void TrashOrPurge(SideNode n)
     {
@@ -633,7 +665,7 @@ public partial class MainView : UserControl
     {
         SaveNow();
         if (Selected?.InTrash == true) folder = null;
-        var id = _store.NewNote(folder, "", _settings.DailyByDefault ? """{"v":1,"daily":1,"b":[]}""" : "");
+        var id = _store.NewNote(folder ?? _section, "", _settings.DailyByDefault ? """{"v":1,"daily":1,"b":[]}""" : "");
         if (folder is not null && _folders.TryGetValue(folder, out var f)) f.IsExpanded = true;
         BuildTree();
         OpenNote(id, []);
@@ -705,6 +737,7 @@ public partial class MainView : UserControl
     {
         foreach (var id in ch.Images) _images.Forget(id);
         if (ch.Tags) TagIcons.Forget();
+        if (ch.Categories) LoadSections();   // before the open note is looked up in them
         if (_openId is not null && ch.Notes.Contains(_openId) && !_dirty)
         {
             var full = _store.Load(_openId);
