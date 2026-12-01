@@ -17,8 +17,11 @@ public static class Program
         if (args.Length >= 2 && args[0] == "--make-icon") { BrandIcon.WriteIco(args[1]); return 0; }
         if (args.Length >= 2 && args[0] == "--make-png") { BrandIcon.WritePng(args[1], args.Length > 2 ? int.Parse(args[2]) : 256); return 0; }
 
+        if (args.Length == 2 && args[0] == "--store-assets") { BrandIcon.WriteStoreAssets(args[1]); return 0; }
+
         // pxd App Standard 6: update before anything opens. The check runs while the window is built (below).
-        var update = UpdateAtStart.Begin("pxdtek/pxdNotepad", @"^pxdNotepad-.*-win-x64\.zip$", args);
+        // (Not in the Store version: the Store does that.)
+        var update = Packaged.IsPackaged ? null : UpdateAtStart.Begin(AppInfo.Repo, AppInfo.Asset, args);
 
         // A file to open (Explorer passes the .txt that was double-clicked).
         var file = args.FirstOrDefault(a => !a.StartsWith("--", StringComparison.Ordinal) && File.Exists(a)) is { } f ? Path.GetFullPath(f) : null;
@@ -30,6 +33,7 @@ public static class Program
             return 0;
         }
 
+        if (Packaged.IsPackaged && Environment.GetEnvironmentVariable("PXDNOTEPAD_DATA") is null) AppPaths.BringOver(AppPaths.Zip, AppPaths.DataDir);
         Chrome.DataDir = AppPaths.DataDir;
         var settings = AppSettings.Load();
         var app = new App();
@@ -47,7 +51,7 @@ public static class Program
         }
         w.Show();
         if (file is not null) w.View.OpenFile(file);
-        if (Environment.ProcessPath is { } exe) FileTypes.RefreshIfRegistered(exe);
+        if (!Packaged.IsPackaged && Environment.ProcessPath is { } exe) FileTypes.RefreshIfRegistered(exe);
         return app.Run();
     }
 }

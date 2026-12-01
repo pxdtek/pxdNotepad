@@ -330,8 +330,8 @@ public sealed class MarkupWindow : Window
         _layer.Tool = tool;
         _hint.Text = tool switch
         {
-            "blur" => "Drag over what to hide. What was under the blur is gone from the saved picture.",
-            "pixel" => "Drag over what to hide. The saved picture keeps only the squares.",
+            "blur" => "Drag over what to hide. Copies of the picture get only the blur; your note keeps the original.",
+            "pixel" => "Drag over what to hide. Copies of the picture get only the squares; your note keeps the original.",
             "cut" => "Drag over the part to remove: a wide box takes out rows, a tall one columns (Shift flips).",
             "select" => "Click an arrow, box, blur or pixelation to move it, or press Delete to remove it.",
             _ => "Drag on the picture to draw. Saving keeps the original, so every edit can be changed later.",

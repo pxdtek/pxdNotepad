@@ -10,7 +10,7 @@
     <RootNamespace>pxdNotepad</RootNamespace>
     <AssemblyName>pxdNotepad</AssemblyName>
     <StartupObject>pxdNotepad.Program</StartupObject>
-    <Version>1.14.0</Version>
+    <Version>1.15.0</Version>
     <Product>pxd Notepad</Product>
     <Company>pxd</Company>
     <Copyright>pxd</Copyright>
@@ -33,7 +33,7 @@
     <DefineConstants>$(DefineConstants);BENCH</DefineConstants>
   </PropertyGroup>
   <ItemGroup Condition="'$(PxdBench)' != 'true'">
-    <Compile Remove="Bench.cs" />
+    <Compile Remove="Bench.cs;StoreShots.cs" />
   </ItemGroup>
 
   <ItemGroup>

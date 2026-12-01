@@ -190,6 +190,7 @@ public static class Bench
         if (args.Length == 2 && args[0] == "--dbstats") return DbStats(args[1]);
         if (args.Length == 2 && args[0] == "--pngtest") return PngTest(args[1]);
         if (args.Length == 2 && args[0] == "--upgrade") return Upgrade(args[1]);
+        if (args.Length == 2 && args[0] == "--shots") return StoreShots.Run(args[1]);
         if (args.Length == 2 && args[0] == "--links") return LinksRoundTrip(args[1]);
         if (args.Length == 1 && args[0] == "--jpegtest") return JpegTest();
         var report = args.Length > 0 ? args[0] : Path.Combine(Path.GetTempPath(), "pxdNotepad-bench.txt");

@@ -81,6 +81,10 @@ public sealed class MainWindow : Window
         Sync.StatusChanged += s => Dispatcher.BeginInvoke(() => ShowSync(s));
         Sync.RemoteChanged += c => Dispatcher.BeginInvoke(() => View.OnRemoteChanges(c));
         ShowSync(Sync.Status);
+        View.UpdateClicked += () => OpenSettings(page: "about");
+        _updates.Tick += async (_, _) => await LookForUpdate();
+        if (AppInfo.UpdatesItself) _updates.Start();   // (the first look is at start, before this window)
+        Closed += (_, _) => _updates.Stop();
         Loaded += (_, _) => { if (_settings.GetSyncKey() is not null) Sync.Kick(TimeSpan.FromSeconds(1)); };
         Activated += (_, _) =>
         {
@@ -213,10 +217,21 @@ public sealed class MainWindow : Window
         View.BuildTree();
     }
 
-    public void OpenSettings(bool sync = false)
+    public void OpenSettings(bool sync = false, string? page = null)
     {
         var w = new SettingsWindow(_settings, Sync, View) { Owner = this };
+        if (sync || page is not null) w.ShowPage(page ?? "sync");
         w.ShowDialog();
+    }
+
+    private readonly System.Windows.Threading.DispatcherTimer _updates = new(System.Windows.Threading.DispatcherPriority.Background) { Interval = TimeSpan.FromHours(4) };
+
+    /// <summary>Every few hours while it's open: a newer version gets a quiet line at the bottom, nothing more.</summary>
+    internal async Task LookForUpdate()
+    {
+        if (!_settings.UpdateNotice) return;
+        var r = await UpdateCheck.AskAsync(AppInfo.Repo, AppInfo.Asset, AppInfo.Version);
+        if (r.Answer == UpdateCheck.Answer.Newer && _settings.UpdateNotice) View.ShowUpdate(r);
     }
 
     public void BringUp() => Chrome.BringToFront(this);

@@ -8,7 +8,7 @@ using pxdStandard;
 namespace pxdNotepad.Views;
 
 /// <summary>Settings: a list of pages on the left (Look, Text, Text files, Storage, Sync), the chosen page on the right.</summary>
-public sealed class SettingsWindow : Window
+public sealed partial class SettingsWindow : Window
 {
     private readonly AppSettings _s;
     private readonly SyncService _sync;
@@ -149,6 +149,15 @@ public sealed class SettingsWindow : Window
     private void BuildFiles()
     {
         _filesBox.Children.Clear();
+        if (Packaged.IsPackaged)
+        {
+            // Windows was told at install (the package says which types); only choosing it is left.
+            _filesBox.Children.Add(Note("pxd Notepad can open .txt, .log and .md files: right-click one and choose Open with. To make it the default, pick it for .txt in Windows' Default apps. Files open here and save back to themselves as plain text."));
+            var pick = new Button { Content = "Open Default apps", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 10, 0, 0) };
+            pick.Click += (_, _) => FileTypes.OpenDefaultApps();
+            _filesBox.Children.Add(pick);
+            return;
+        }
         var on = FileTypes.IsRegistered();
         _filesBox.Children.Add(Note(on
             ? "pxd Notepad is offered for .txt, .log and .md files on this PC (just for you, no admin). To make it the default, pick it for .txt in Windows' Default apps; files then open here and save back to themselves as plain text."
@@ -257,6 +266,7 @@ public sealed class SettingsWindow : Window
         _pages["text"] = text;
         _pages["files"] = files;
         _pages["sync"] = syncPage;
+        _pages["about"] = AboutPage();
 
         // ── left: the list of pages ──
         var list = new ListBox { Margin = new Thickness(0, 10, 0, 10) };
@@ -266,6 +276,7 @@ public sealed class SettingsWindow : Window
             ("text", "Text", "M3,13 L7.2,2.5 L8.8,2.5 L13,13 M4.8,9 L11.2,9"),
             ("files", "Text files", "M4,1.8 L9.6,1.8 L12.5,4.7 L12.5,14.2 L4,14.2 Z M9.6,1.8 L9.6,4.7 L12.5,4.7 M6,8 L10.5,8 M6,10.6 L10.5,10.6"),
             ("sync", "Sync & storage", "M4.5,13 L12,13 C13.9,13 15,11.7 15,10.1 C15,8.5 13.8,7.3 12.3,7.2 C11.9,4.9 10.1,3.5 8,3.5 C5.8,3.5 4.1,5 3.7,7.1 C2.1,7.4 1,8.6 1,10.1 C1,11.7 2.4,13 4.5,13 Z"),
+            ("about", "About & updates", "M8,1.8 A6.2,6.2 0 1 1 7.99,1.8 Z M8,7 L8,11.6 M8,4.4 L8,4.9"),
         })
         {
             var icon = Images.MarkupWindow.Glyph(glyph);
@@ -401,6 +412,7 @@ public sealed class SettingsWindow : Window
         }
 
         _syncBox.Children.Add(Note("Sync keeps your notes and pictures the same on every PC you use. They're encrypted on this PC with your own sync key before they're sent, so the server only ever holds data it can't read."));
+        if (Packaged.IsPackaged) _syncBox.Children.Add(Note("Starting sync is by invitation for now: it needs an invite code. If one of your PCs already syncs, choose \"I have a sync key\"."));
         var server = new TextBox { Text = _s.SyncServer, Margin = new Thickness(0, 10, 0, 0) };
         var serverLabel = Note("Server");
         serverLabel.Margin = new Thickness(0, 10, 0, 0);

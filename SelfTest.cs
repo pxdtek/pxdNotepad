@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
@@ -44,6 +45,7 @@ public static class SelfTest
         var outDir = args.Length > 0 ? args[0] : Path.Combine(Path.GetTempPath(), "pxdNotepad-selftest");
         Directory.CreateDirectory(outDir);
         var data = Path.Combine(Path.GetTempPath(), "pxdNotepad-test-" + Guid.NewGuid().ToString("N")[..8]);
+        var wouldUse = AppPaths.DataDir;   // (before the test's own folder takes over)
         AppPaths.DataDir = data;
         pxdStandard.Chrome.DataDir = data;
         Db.Reset();
@@ -52,6 +54,7 @@ public static class SelfTest
             var app = new App();
             app.InitializeComponent();
             app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            PackagedChecks(outDir, wouldUse);
             Migration();
             Storage();
             SearchSpeed();
@@ -77,6 +80,25 @@ public static class SelfTest
         Console.WriteLine($"{_pass} passed, {_fail} failed");
         File.WriteAllText(Path.Combine(outDir, "report.txt"), Report.ToString());
         return _fail == 0 ? 0 : 1;
+    }
+
+    /// <summary>
+    /// Only when run as an installed package: where it would keep notes, and that a file written there is really there.
+    /// (packaging\build-msix.ps1 -Register, then run this exe with --self-test in the package; the caller looks for
+    /// the file from outside and deletes it.)
+    /// </summary>
+    private static void PackagedChecks(string outDir, string wouldUse)
+    {
+        if (!Packaged.IsPackaged) return;
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        Ok(wouldUse == Path.Combine(home, "pxd Notepad"), $"as a package, notes would be in {wouldUse}");
+        Ok(!AppInfo.UpdatesItself, "as a package, it doesn't update itself");
+        var probe = Path.Combine(home, "pxd Notepad package test");
+        Directory.CreateDirectory(probe);
+        using (var s = new NoteStore(Path.Combine(probe, "notes.db"))) s.NewNote(null, "From inside the package", "", "x");
+        Ok(File.Exists(Path.Combine(probe, "notes.db")), "a notes file written there");
+        Report.AppendLine("     (the package's AppData is really at " + Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA") ?? "", "Packages") + ")");
+        Db.Reset();
     }
 
     // ── storage ──
@@ -636,6 +658,29 @@ public static class SelfTest
         var spellRightAway = System.Windows.Controls.SpellCheck.GetIsEnabled(view.Editor);
         Pump(1100);
         Ok(!spellRightAway && System.Windows.Controls.SpellCheck.GetIsEnabled(view.Editor) == settings.SpellCheck, $"spell checking comes back on after a note opens (setting {settings.SpellCheck})");
+
+        // Text reaches the bottom of the page: a line with a number there is really drawn.
+        {
+            var tall = store.NewNote(null, "Tall", "{\"v\":1,\"b\":[" + string.Join(",", Enumerable.Range(0, 120).Select(k => "{\"p\":[{\"t\":\"MMMMMMMMMM line " + k + "\"}]}")) + "]}", "x");
+            view.OpenNote(tall, []);
+            Pump(250);
+            view.Gutter.Reset();
+            Pump(150);
+            var lastLine = view.Gutter.VisibleLines().Last(l => l.Baseline < view.Editor.ActualHeight - 4);
+            var whole = new RenderTargetBitmap((int)border.ActualWidth, (int)border.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+            whole.Render(border);
+            var lineAt = view.Editor.TranslatePoint(new Point(view.Editor.Padding.Left + 8, lastLine.Baseline - 10), border);
+            var px = new byte[90 * 9 * 4];
+            whole.CopyPixels(new Int32Rect((int)lineAt.X, (int)lineAt.Y, 90, 9), px, 90 * 4, 0);
+            Ok(Enumerable.Range(0, px.Length / 4).Max(k => (int)px[k * 4]) > 150 && view.Editor.ActualHeight - lastLine.Baseline < 40, $"the last line in view is drawn right to the bottom (line {lastLine.Number}, {view.Editor.ActualHeight - lastLine.Baseline:0} px above the edge)");
+            view.Editor.ScrollToEnd();
+            Pump(150);
+            var endRect = view.Editor.Document.ContentEnd.GetInsertionPosition(LogicalDirection.Backward).GetCharacterRect(LogicalDirection.Backward);
+            Ok(view.Editor.ActualHeight - endRect.Bottom is > 40 and < 90, $"and there's still room under the note's last line ({view.Editor.ActualHeight - endRect.Bottom:0} px)");
+            view.OpenNote(id, []);
+            store.Purge(tall);
+            view.BuildTree();
+        }
 
         // Sections: tabs above the list, each a whole set of folders and notes of its own.
         {
@@ -1276,6 +1321,7 @@ public static class SelfTest
                     Ok(settings.SettingsPage == "sync", "Settings remembers the page you were on");
                 }
                 sw.Close();
+                AboutAndUpdates(outDir, settings, win);
 
                 win.View.ToggleFocus();
                 Pump(300);
@@ -1481,6 +1527,162 @@ public static class SelfTest
     }
 
     private static BitmapSource TestPictureBitmap(int w, int h) => ImageStore.Decode(TestPicture(w, h), int.MaxValue);
+
+    /// <summary>About &amp; updates, against a stand-in for the update server; and how the Store version differs.</summary>
+    private static void AboutAndUpdates(string outDir, AppSettings settings, MainWindow win)
+    {
+        Packaged.Pretend = false;   // the zip version first, even when run as a package
+        var port = 18500 + Environment.ProcessId % 400;
+        var tag = "v99.1.0";
+        var mode = "ok";
+        using var server = new HttpListener();
+        server.Prefixes.Add($"http://localhost:{port}/");
+        server.Start();
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                while (true)
+                {
+                    var c = server.GetContext();
+                    var body = mode == "ok" ? "{\"tag_name\":\"" + tag + "\",\"assets\":[{\"name\":\"pxdNotepad-99.1.0-win-x64.zip\",\"browser_download_url\":\"http://localhost:1/pxdNotepad-99.1.0-win-x64.zip\"}]}" : "<html>This site is blocked.</html>";
+                    c.Response.OutputStream.Write(Encoding.UTF8.GetBytes(body));
+                    c.Response.Close();
+                }
+            }
+            catch { /* stopped */ }
+        });
+        var was = Environment.GetEnvironmentVariable("PXD_UPDATE_API");
+        Environment.SetEnvironmentVariable("PXD_UPDATE_API", $"http://localhost:{port}");
+        // started as a click would: inside the message loop, where what follows an await comes back to this thread
+        void Await(Func<Task> start)
+        {
+            Task? t = null;
+            Dispatcher.CurrentDispatcher.BeginInvoke(() => t = start());
+            for (var i = 0; i < 400 && t?.IsCompleted != true; i++) Pump(25);
+            t!.GetAwaiter().GetResult();
+        }
+        (SettingsWindow, Border) Open()
+        {
+            var w = new SettingsWindow(settings, win.Sync, win.View);
+            var c = (UIElement)w.Content;
+            w.Content = null;
+            var b = new Border { Child = c };
+            b.SetResourceReference(Border.BackgroundProperty, "WindowBg");
+            b.SetResourceReference(TextElement.ForegroundProperty, "Text");
+            w.ShowPage("about");
+            return (w, b);
+        }
+        string All(DependencyObject d) => string.Join("\n", Texts(d));
+        static IEnumerable<string> Texts(DependencyObject d)
+        {
+            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(d); i++)
+            {
+                var c = VisualTreeHelper.GetChild(d, i);
+                if (c is TextBlock { IsVisible: true } t) yield return t.Text;
+                foreach (var x in Texts(c)) yield return x;
+            }
+        }
+        var line = (Button)win.View.FindName("UpdateButton");
+        try
+        {
+            var (w, b) = Open();
+            using (Host(b, 780, 720))
+            {
+                Pump(150);
+                var v = AppInfo.Text(AppInfo.Version);
+                Ok(All(b).Contains("Version " + v) && w.CheckLabel == "Check for updates" && !w.CanInstall && All(b).Contains(AppPaths.DataDir), $"About shows the version ({v}), where the notes are, and a check button");
+                Await(w.CheckNow);
+                Pump(100);
+                Ok(w.UpdateText.StartsWith("Version 99.1.0 is available") && w.CanInstall, $"a newer version: says so, and offers it (\"{w.UpdateText}\")");
+                Ok(line.Visibility == Visibility.Visible && (string)line.Content == "Version 99.1.0 is available", "and the line at the bottom of the main window says so");
+                Shot(b, Path.Combine(outDir, "settings-about.png"));
+                tag = "v0.0.1";
+                Await(w.CheckNow);
+                Ok(w.UpdateText.StartsWith("You have the latest version") && !w.CanInstall && line.Visibility != Visibility.Visible, "already the newest: says that, and the line goes");
+                mode = "blocked";
+                Await(w.CheckNow);
+                Ok(w.UpdateText.StartsWith("Couldn't check") && !w.CanInstall, "a block page instead of an answer is \"couldn't check\", not \"you're up to date\"");
+            }
+            w.Close();
+            // while it's open
+            mode = "ok";
+            tag = "v99.1.0";
+            settings.UpdateNotice = false;
+            Await(win.LookForUpdate);
+            Ok(line.Visibility != Visibility.Visible, "told not to mention new versions, it doesn't");
+            settings.UpdateNotice = true;
+            Await(win.LookForUpdate);
+            Ok(line.Visibility == Visibility.Visible, "otherwise a version that comes out while it's open gets a line at the bottom");
+            win.View.ShowUpdate(null);
+
+            // the Store version
+            Packaged.Pretend = true;
+            Ok(!AppInfo.UpdatesItself, "the Store version never updates itself");
+            var (sw, sb) = Open();
+            using (Host(sb, 780, 720))
+            {
+                Pump(150);
+                Ok(All(sb).Contains("Microsoft Store") && sw.CheckLabel == "Check in the Microsoft Store" && !All(sb).Contains("while it's open"), "its About page points to the Store instead");
+                Shot(sb, Path.Combine(outDir, "settings-about-store.png"));
+                sw.ShowPage("files");
+                Pump(100);
+                Ok(All(sb).Contains("Open with") && !All(sb).Contains("no admin"), "its text file page doesn't write to the registry (the package says it all)");
+            }
+            sw.Close();
+        }
+        finally
+        {
+            Packaged.Pretend = null;
+            Environment.SetEnvironmentVariable("PXD_UPDATE_API", was);
+            server.Stop();
+        }
+
+        // its first start brings over the zip version's notes, latest edits included, and leaves the originals alone
+        var from = Path.Combine(AppPaths.DataDir, "zip");
+        var to = Path.Combine(AppPaths.DataDir, "store", "pxd Notepad");
+        Ok(!AppPaths.BringOver(from, to) && !Directory.Exists(to), "no zip version here: nothing to bring over");
+        var zipDb = Path.Combine(from, "notes.db");
+        var zipStore = new NoteStore(zipDb);
+        zipStore.NewNote(null, "From the zip version", "", "x");
+        File.WriteAllText(Path.Combine(from, "settings.json"), "{\"Theme\":\"light\"}");
+        Ok(new FileInfo(zipDb + "-wal").Length > 0, "(its latest edit is still in the log)");
+        Ok(AppPaths.BringOver(from, to), "the zip version's notes are brought over");
+        using (var copy = new NoteStore(Path.Combine(to, "notes.db")))
+        {
+            Ok(copy.Notes(null).Single().Title == "From the zip version" && File.ReadAllText(Path.Combine(to, "settings.json")).Contains("light"), "with the latest edit and the settings");
+            copy.NewNote(null, "Written in the Store version", "", "y");
+        }
+        Ok(zipStore.Notes(null).Count == 1, "the zip version's own notes are untouched");
+        zipStore.NewNote(null, "Later, in the zip version", "", "z");
+        zipStore.Dispose();
+        Ok(!AppPaths.BringOver(from, to), "it only happens once");
+        using (var copy = new NoteStore(Path.Combine(to, "notes.db")))
+            Ok(copy.Notes(null).Any(n => n.Title == "Written in the Store version"), "so it never overwrites what's been written since");
+        var assets = Path.Combine(outDir, "store-assets");
+        BrandIcon.WriteStoreAssets(assets);
+        Ok(Directory.GetFiles(assets).Length == 18 && ImageStore.Decode(File.ReadAllBytes(Path.Combine(assets, "Wide310x150Logo.scale-200.png")), int.MaxValue) is { PixelWidth: 620, PixelHeight: 300 }, "the Store package's logos are drawn");
+
+        // a brand-new user
+        using (var none = new NoteStore(Path.Combine(AppPaths.DataDir, "fresh.db")))
+        {
+            var fresh = new MainView(none, new AppSettings { LineNumbers = false }, Path.Combine(AppPaths.DataDir, "fresh.db"));
+            var fb = new Border { Child = fresh };
+            fb.SetResourceReference(Border.BackgroundProperty, "WindowBg");
+            using (Host(fb, 1100, 700))
+            {
+                Pump(250);
+                Ok(((TextBlock)fresh.FindName("EmptyTitle")).Text == "Welcome to pxd Notepad" && ((FrameworkElement)fresh.FindName("FirstUse")).IsVisible, "with no notes yet, it says how to start");
+                Shot(fb, Path.Combine(outDir, "first-use.png"));
+                fresh.NewNote();
+                Pump(150);
+                fresh.CloseNote();
+                fresh.BuildTree();
+                Ok(!((FrameworkElement)fresh.FindName("FirstUse")).IsVisible && ((TextBlock)fresh.FindName("EmptyTitle")).Text == "No note open", "and not again once there's one");
+            }
+        }
+        ImageBox.Store = win.View.ImagesStore;
+    }
 
     /// <summary>Text files keep their encoding, byte-order mark and line endings: only the words change.</summary>
     private static void TextFiles()

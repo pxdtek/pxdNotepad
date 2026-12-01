@@ -11,6 +11,10 @@ each line's size, a distraction-free writing mode, dark and light themes, and en
 - **Search as you type, right in the title bar.** Every 3+ letter piece of a word is in a trigram index (SQLite FTS5),
   so `zanzib` finds *zanzibar* in 20,000 notes in about 2 ms. Results drop down under the box with the matches
   highlighted; opening one selects the match in the note. `Ctrl+F` to search, `↑` `↓` `Enter` to pick, `Esc` to clear.
+- **Sections** (the tabs above the folders, say Work and Personal): each has its own folders, notes, tags, search and
+  Trash. *+* adds one, double-click renames it, right-click for more. Drag notes and folders onto a tab to move them, or
+  right-click a folder → *Make this a section*. A search covers the section you're in and says how many matches are in
+  the others.
 - **Folders, like a file tree:** folders inside folders, as deep as you like, each with its notes inside. Click a
   folder to open or close it. Drag notes and folders to move them. Deleting a folder never deletes notes: they move up a
   level. Trash keeps deleted notes until you empty it.
@@ -31,6 +35,8 @@ each line's size, a distraction-free writing mode, dark and light themes, and en
   symbols in any colour (12 presets or your own from the colour picker) or any `.ico` / `.png` file. Right-click a note or a folder → *Tags* to put them on
   or take them off; each shows its tags' icons at the right end of its row. Search a tag's name (or `#name`) to list
   every folder and note that has it (folders first; a folder's name finds it too).
+- **Short links** (Settings → Text): a web link shows as a bubble, `example.com...` (`example.com` for a site's front
+  page). Only how it's shown: the note is saved, searched and copied with the whole address. Ctrl+click to edit it.
 - **Clickable phone numbers, emails and web links:** found as you type and underlined (nothing is stored in the
   note). Click an email to write to it, a web link to open it, a phone number to call it with your calling app (the
   app Windows uses for `tel:` links, e.g. RingCentral) after a phone-style Call / Cancel screen. Ctrl+click to edit one; right-click to
@@ -43,8 +49,9 @@ each line's size, a distraction-free writing mode, dark and light themes, and en
   line's text size instead. Wrapped lines keep one number.
 - **Pictures:** paste a screenshot, drop or insert a file. Drag the corner to resize (it keeps its shape);
   right-click for actual size, half size or fit to the page.
-- **Mark-up:** double-click a picture to draw arrows and boxes on it (zoom bar, Ctrl + wheel, Fit), in any colour and thickness (Shift for a square;
-  move or delete marks later). The original is kept, so marks can always be changed or removed.
+- **Mark-up:** double-click a picture to draw arrows and boxes on it in any colour and thickness (Shift for a square),
+  blur or pixelate an area, or cut a band out (the picture closes up around it). Zoom bar, Ctrl + wheel, Fit. The
+  original is kept with the note, so every edit can be changed or removed.
 - **Dark and light** themes, switched from the title bar.
 - **Sync** (Settings → Sync): notes, folders and pictures stay the same on every PC. Everything is encrypted on the
   PC with your own sync key (AES-256-GCM) before it's sent, so the server only stores data it can't read. If the same
@@ -61,6 +68,15 @@ each line's size, a distraction-free writing mode, dark and light themes, and en
 ![Mark-up](docs/screenshot-markup.png)
 
 ![Light theme](docs/screenshot-light.png)
+
+![Sections](docs/screenshot-sections.png)
+
+## Updates
+
+It checks for a newer version each time it starts and installs it before it opens (from pxdtek.com's copy of the GitHub
+releases, or GitHub itself; the download's checksum is checked). While it's open, a new version gets a quiet line at the
+bottom. Settings → **About & updates** shows the version, checks on request, and has *Update and restart*. The Microsoft
+Store version is kept up to date by the Store instead.
 
 ## Text files
 
@@ -97,6 +113,8 @@ that speaks the same API can be used instead.
 ## Where things are
 
 - App: `%USERPROFILE%\Apps\pxdNotepad`
+- Microsoft Store version: notes in `%USERPROFILE%\pxd Notepad` (they stay if it's uninstalled); it copies the other
+  version's notes the first time it starts
 - Notes: `%APPDATA%\pxdNotepad\notes.db` (SQLite), settings in `settings.json` and window placement in `windows.json`
   next to it. The sync key is kept encrypted for your Windows account (DPAPI).
 
@@ -113,6 +131,13 @@ The self-test checks storage, search speed, the note format, the folder tree, li
 mode and encryption, and draws the window to PNG files in the out folder. Nothing appears on screen. Set
 `PXDNOTEPAD_TEST_SERVER` and `PXDNOTEPAD_TEST_INVITE` to also run two copies syncing through a sync server.
 
+For the Microsoft Store: `packaging\build-msix.ps1` (listing and privacy policy in `docs/store`). Screenshots:
+`dotnet publish -p:PxdBench=true`, then `--bench --shots <folder>`.
+
 Built with WPF (its rich-text editor is what makes mixed fonts, inline pictures and per-line number sizes possible)
 and SQLite. Follows the pxd App Standard: own title bar, remembered window, single instance, self-update from GitHub
 releases.
+
+## Support
+
+pxd Notepad is free. If you'd like to say thanks: https://ko-fi.com/pxdtek

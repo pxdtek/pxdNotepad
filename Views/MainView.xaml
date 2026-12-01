@@ -73,6 +73,7 @@
             </Border>
             <Border x:Name="StatusBar" DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Background="{DynamicResource Panel}">
                 <DockPanel Margin="14,4,14,5">
+                    <Button x:Name="UpdateButton" DockPanel.Dock="Right" Style="{StaticResource ToolButton}" Foreground="{DynamicResource Accent}" Height="18" Padding="6,0" Margin="12,-1,-6,-1" FontSize="11.5" Visibility="Collapsed"/>
                     <TextBlock x:Name="SaveState" DockPanel.Dock="Right" Foreground="{DynamicResource Faint}" FontSize="11.5"/>
                     <TextBlock x:Name="StatusText" Foreground="{DynamicResource Faint}" FontSize="11.5" TextTrimming="CharacterEllipsis"/>
                 </DockPanel>
@@ -93,8 +94,17 @@
                     </Grid>
                 </DockPanel>
                 <StackPanel x:Name="EmptyPanel" VerticalAlignment="Center" HorizontalAlignment="Center">
-                    <TextBlock Text="No note open" FontSize="16" Foreground="{DynamicResource Dim}" HorizontalAlignment="Center"/>
-                    <TextBlock Text="Pick one on the left, or press Ctrl+N for a new one." Foreground="{DynamicResource Faint}" Margin="0,6,0,0" HorizontalAlignment="Center"/>
+                    <TextBlock x:Name="EmptyTitle" Text="No note open" FontSize="16" Foreground="{DynamicResource Dim}" HorizontalAlignment="Center"/>
+                    <TextBlock x:Name="EmptyText" Text="Pick one on the left, or press Ctrl+N for a new one." Foreground="{DynamicResource Faint}" Margin="0,6,0,0" HorizontalAlignment="Center" TextAlignment="Center"/>
+                    <StackPanel x:Name="FirstUse" Visibility="Collapsed" Margin="0,16,0,0">
+                        <Button x:Name="FirstNote" Content="Write your first note" Style="{StaticResource AccentButton}" HorizontalAlignment="Center" Padding="18,6"/>
+                        <TextBlock Foreground="{DynamicResource Faint}" Margin="0,20,0,0" LineHeight="23" TextAlignment="Center">
+                            <Run Text="Ctrl+F finds any part of a word in every note, as you type"/><LineBreak/>
+                            <Run Text="Ctrl+Shift+N makes a folder; folders go inside folders"/><LineBreak/>
+                            <Run Text="Paste a screenshot, then double-click it to draw on it"/><LineBreak/>
+                            <Run Text="F11 leaves just the page to write on"/>
+                        </TextBlock>
+                    </StackPanel>
                 </StackPanel>
             </Grid>
         </DockPanel>

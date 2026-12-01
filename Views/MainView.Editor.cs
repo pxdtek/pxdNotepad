@@ -52,7 +52,7 @@ public partial class MainView
             IsDocumentEnabled = true,
             BorderThickness = new Thickness(0),
             Background = Brushes.Transparent,
-            Padding = new Thickness(18, 4, 24, 60),
+            Padding = new Thickness(18, 4, 24, 0),
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             IsInactiveSelectionHighlightEnabled = true,
             SelectionOpacity = 0.35,
@@ -182,6 +182,9 @@ public partial class MainView
     {
         if (SpellCheck.GetIsEnabled(Editor)) SpellCheck.SetIsEnabled(Editor, false);
         Editor.Document = doc;
+        // Room after the last line, as part of the page (as the editor's own padding it would hide whatever text is at
+        // the bottom of the view). Set now: the editor puts its own value there when it's given a page.
+        doc.PagePadding = new Thickness(5, 0, 5, 60);
         if (_settings.SpellCheck) { _spellLater.Stop(); _spellLater.Start(); }
     }
 

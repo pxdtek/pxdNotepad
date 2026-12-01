@@ -50,6 +50,36 @@ public static class BrandIcon
         enc.Save(fs);
     }
 
+    /// <summary>--store-assets DIR: the logos the Store package needs (packaging\build-msix.ps1).</summary>
+    public static void WriteStoreAssets(string dir)
+    {
+        Directory.CreateDirectory(dir);
+        void Draw(string name, int w, int h, double icon)
+        {
+            var dv = new DrawingVisual();
+            using (var dc = dv.RenderOpen())
+                dc.DrawImage(Image, new Rect((w - icon) / 2, (h - icon) / 2, icon, icon));
+            var bmp = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
+            bmp.Render(dv);
+            var enc = new PngBitmapEncoder();
+            enc.Frames.Add(BitmapFrame.Create(bmp));
+            using var fs = File.Create(Path.Combine(dir, name));
+            enc.Save(fs);
+        }
+        foreach (var k in new[] { 1, 2 })
+        {
+            Draw($"Square150x150Logo.scale-{k}00.png", 150 * k, 150 * k, 96 * k);
+            Draw($"Square44x44Logo.scale-{k}00.png", 44 * k, 44 * k, 44 * k);
+            Draw($"Wide310x150Logo.scale-{k}00.png", 310 * k, 150 * k, 96 * k);
+            Draw($"StoreLogo.scale-{k}00.png", 50 * k, 50 * k, 50 * k);
+        }
+        foreach (var s in new[] { 16, 24, 32, 48, 256 })
+        {
+            Draw($"Square44x44Logo.targetsize-{s}.png", s, s, s);
+            Draw($"Square44x44Logo.targetsize-{s}_altform-unplated.png", s, s, s);
+        }
+    }
+
     /// <summary>A multi-size .ico (PNG frames, which Windows reads since Vista).</summary>
     public static void WriteIco(string path)
     {

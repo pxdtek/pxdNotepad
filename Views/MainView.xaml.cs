@@ -88,6 +88,8 @@ public partial class MainView : UserControl
         };
 
         NewNoteButton.Click += (_, _) => NewNote();
+        FirstNote.Click += (_, _) => NewNote();
+        UpdateButton.Click += (_, _) => UpdateClicked?.Invoke();
         NewFolderButton.Click += (_, _) => NewFolder(SelectedFolder());
         CollapseAllButton.Click += (_, _) => ToggleAllFolders();
 
@@ -266,6 +268,10 @@ public partial class MainView : UserControl
         }
         UpdateCollapseButton();
         BuildSectionTabs();
+        _store.Counts(out var everyNote, out _, out _);
+        EmptyTitle.Text = everyNote == 0 ? "Welcome to pxd Notepad" : "No note open";
+        EmptyText.Text = everyNote == 0 ? "Everything you write is saved as you type." : "Pick one on the left, or press Ctrl+N for a new one.";
+        FirstUse.Visibility = everyNote == 0 ? Visibility.Visible : Visibility.Collapsed;
 
         var pick = (_openId is not null && _notes.TryGetValue(_openId, out var open) ? open : null)
                    ?? (selectedId is not null ? (_folders.GetValueOrDefault(selectedId) ?? _notes.GetValueOrDefault(selectedId)) : null);
@@ -746,6 +752,19 @@ public partial class MainView : UserControl
         }
         if (ch.Categories || ch.Tags || ch.Notes.Count > 0) BuildTree();
         if (SearchText.Length > 0) RunSearch();
+    }
+
+    /// <summary>A newer version than this one, if one's been found.</summary>
+    internal pxdStandard.UpdateCheck.Result? Update { get; private set; }
+    public event Action? UpdateClicked;
+
+    /// <summary>The quiet line at the bottom that says there's a newer version (null: none).</summary>
+    internal void ShowUpdate(pxdStandard.UpdateCheck.Result? r)
+    {
+        Update = r;
+        UpdateButton.Visibility = r is null ? Visibility.Collapsed : Visibility.Visible;
+        UpdateButton.Content = r is null ? "" : $"Version {AppInfo.Text(r.Latest!)} is available";
+        UpdateButton.ToolTip = "See it in Settings → About & updates";
     }
 
     public NoteStore Store => _store;
