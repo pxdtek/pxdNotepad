@@ -16,7 +16,7 @@ public sealed class MainWindow : Window
     private readonly Button _syncButton;
     private readonly Path _focusGlyph;
     private readonly List<Button> _barButtons = [];
-    private readonly Button _side, _focus, _theme, _gear, _pin;
+    private readonly Button _side, _focus, _theme, _gear, _pin, _calc;
     private readonly Path _pinGlyph;
     private Chrome.Bar _bar = null!;
     private Chrome.PlacementTracker? _placement;
@@ -60,14 +60,19 @@ public sealed class MainWindow : Window
         var focus = _focus = TitleButton(_focusGlyph, "Writing mode: just the page (F11)", View.ToggleFocus);
         _pinGlyph = new Path { Data = Geometry.Parse("M9.6,1.6 L14.4,6.4 L12.6,7 L9.9,9.7 L10.1,12.9 L8.9,14.1 L1.9,7.1 L3.1,5.9 L6.3,6.1 L9,3.4 Z M5.4,10.6 L1.6,14.4"), Width = 17, Height = 17, StrokeThickness = 1.4, Stretch = Stretch.None, StrokeLineJoin = PenLineJoin.Round, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
         _pin = TitleButton(_pinGlyph, "Keep on top", TogglePin);
+        var calcGlyph = new Path { Data = Geometry.Parse("M3.5,1.5 L12.5,1.5 L12.5,14.5 L3.5,14.5 Z M5.6,3.8 L10.4,3.8 L10.4,6.1 L5.6,6.1 Z M5.7,8.7 L5.8,8.7 M8,8.7 L8.1,8.7 M10.3,8.7 L10.4,8.7 M5.7,11.7 L5.8,11.7 M8,11.7 L8.1,11.7 M10.3,11.7 L10.4,11.7"), Width = 17, Height = 17, StrokeThickness = 1.4, Stretch = Stretch.None, StrokeLineJoin = PenLineJoin.Round, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
+        calcGlyph.SetResourceReference(Shape.StrokeProperty, "TitleText");
+        _calc = TitleButton(calcGlyph, "Calculator (Ctrl+Shift+C)", () => OpenCalculator());
+        View.CalculatorRequested += () => OpenCalculator();
         var extras = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 6, 0) };
         extras.Children.Add(_syncButton);
         extras.Children.Add(side);
         extras.Children.Add(_pin);
+        extras.Children.Add(_calc);
         extras.Children.Add(focus);
         extras.Children.Add(theme);
         extras.Children.Add(gear);
-        _barButtons.AddRange([_syncButton, side, _pin, focus, theme, gear]);
+        _barButtons.AddRange([_syncButton, side, _pin, _calc, focus, theme, gear]);
 
         _bar = Chrome.Apply(this, "pxd Notepad", View, BrandIcon.Image, resizable: true, extras: extras, center: View.SearchBar);
         _bar.AddLine("FrameAccent", 2);   // the section's color, all the way round
@@ -145,7 +150,7 @@ public sealed class MainWindow : Window
         var caption = (focus ? 30.0 : 34.0) * 3;
         double search = focus ? 300 : 420, roomy = focus ? 220 : 280, smallest = 96;
         var titleOn = !focus;
-        var optional = new List<Button> { _theme, _gear, _side, _syncButton };   // first to go first
+        var optional = new List<Button> { _calc, _theme, _gear, _side, _syncButton };   // first to go first
         var shown = new HashSet<Button>(optional);
         double Need() => 12 + 18 + (titleOn ? 9 + 96 : 0) + 16 + search + 16 + (shown.Count + 1 + (focus ? 1 : 0)) * btn + 6 + caption + 4;
 
@@ -236,4 +241,15 @@ public sealed class MainWindow : Window
     }
 
     public void BringUp() => Chrome.BringToFront(this);
+
+    private System.Windows.Controls.Primitives.Popup? _calcPopup;
+
+    /// <summary>The calculator, under its button (or under search when the window is too narrow for the button).</summary>
+    public Calculator OpenCalculator()
+    {
+        if (_calcPopup is { IsOpen: true, Child: Calculator open }) { open.FocusSum(); return open; }
+        UIElement at = _calc.IsVisible ? _calc : View.SearchBar;
+        _calcPopup = Calculator.Open(at, View.SelectedSum(), View.InsertAnswer);
+        return (Calculator)_calcPopup.Child;
+    }
 }

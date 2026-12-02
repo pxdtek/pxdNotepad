@@ -7,41 +7,26 @@ using pxdNotepad.Data;
 namespace pxdNotepad.Views;
 
 /// <summary>
-/// The sidebar's top row: the section tabs on the left and the buttons on the right when both fit, else the tabs on
-/// their own row(s) with the buttons under them.
+/// The top of the sidebar: the section tabs (wrapping onto more rows when they need them), and the buttons for a new
+/// note, a new folder, tags and folding under them.
 /// </summary>
 public sealed class SideHeader : Panel
 {
-    private bool _stacked;
-
     protected override Size MeasureOverride(Size available)
     {
         if (InternalChildren.Count < 2) return default;
         var (tabs, buttons) = (InternalChildren[0], InternalChildren[1]);
-        tabs.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        tabs.Measure(new Size(available.Width, double.PositiveInfinity));
         buttons.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        _stacked = tabs.DesiredSize.Width + buttons.DesiredSize.Width > available.Width;
-        if (_stacked) tabs.Measure(new Size(available.Width, double.PositiveInfinity));   // wraps when even a row of its own is too short
-        return _stacked
-            ? new Size(Math.Min(available.Width, Math.Max(tabs.DesiredSize.Width, buttons.DesiredSize.Width)), tabs.DesiredSize.Height + buttons.DesiredSize.Height)
-            : new Size(tabs.DesiredSize.Width + buttons.DesiredSize.Width, Math.Max(tabs.DesiredSize.Height, buttons.DesiredSize.Height));
+        return new Size(Math.Min(available.Width, Math.Max(tabs.DesiredSize.Width, buttons.DesiredSize.Width)), tabs.DesiredSize.Height + buttons.DesiredSize.Height);
     }
 
     protected override Size ArrangeOverride(Size size)
     {
         if (InternalChildren.Count < 2) return size;
         var (tabs, buttons) = (InternalChildren[0], InternalChildren[1]);
-        var bw = Math.Min(buttons.DesiredSize.Width, size.Width);
-        if (_stacked)
-        {
-            tabs.Arrange(new Rect(0, 0, size.Width, tabs.DesiredSize.Height));
-            buttons.Arrange(new Rect(size.Width - bw, tabs.DesiredSize.Height, bw, buttons.DesiredSize.Height));
-        }
-        else
-        {
-            tabs.Arrange(new Rect(0, (size.Height - tabs.DesiredSize.Height) / 2, Math.Max(0, size.Width - bw), tabs.DesiredSize.Height));
-            buttons.Arrange(new Rect(size.Width - bw, (size.Height - buttons.DesiredSize.Height) / 2, bw, buttons.DesiredSize.Height));
-        }
+        tabs.Arrange(new Rect(0, 0, size.Width, tabs.DesiredSize.Height));
+        buttons.Arrange(new Rect(0, tabs.DesiredSize.Height, Math.Min(buttons.DesiredSize.Width, size.Width), buttons.DesiredSize.Height));
         return size;
     }
 }

@@ -38,7 +38,7 @@
             <v:SideHeader DockPanel.Dock="Top" Margin="8,7,6,2">
                 <!-- the sections (Work, Personal…): each its own folders, notes and Trash -->
                 <WrapPanel x:Name="SectionTabs"/>
-                <StackPanel Orientation="Horizontal">
+                <StackPanel Orientation="Horizontal" Margin="-2,2,0,0">
                     <Button x:Name="NewNoteButton" Style="{StaticResource ToolButton}" MinWidth="26" Padding="4,0" ToolTip="New note (Ctrl+N)"/>
                     <Button x:Name="NewFolderButton" Style="{StaticResource ToolButton}" MinWidth="26" Padding="4,0" ToolTip="New folder (Ctrl+Shift+N)"/>
                     <Button x:Name="TagsButton" Style="{StaticResource ToolButton}" MinWidth="26" Padding="4,0" ToolTip="Tags: make icons to mark notes with"/>

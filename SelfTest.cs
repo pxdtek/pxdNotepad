@@ -861,7 +861,7 @@ public static class SelfTest
             view.SectionToFolder(recipes);
             Pump(100);
             Ok(view.CurrentSection is null && TabText() == "Work*|Personal" && Names().Contains("Recipes") && Names().Contains("Soup"), "and a section can go back to being a folder: nothing is lost");
-            // the row of tabs: beside the buttons when they fit, above them when the sidebar is narrow
+            // the buttons go under the tabs, however wide the sidebar is
             var header = (SideHeader)tabs.Parent;
             var buttons = (FrameworkElement)header.Children[1];
             double ButtonsTop() => buttons.TranslatePoint(new Point(), header).Y - tabs.TranslatePoint(new Point(), header).Y;
@@ -870,7 +870,7 @@ public static class SelfTest
             var wide = ButtonsTop();
             ((ColumnDefinition)view.FindName("SideCol")).Width = new GridLength(200);
             Pump(100);
-            Ok(Math.Abs(wide) < 6 && ButtonsTop() > 20 && buttons.ActualWidth <= 200, $"tabs beside the buttons when there's room, above them when not ({wide:0}, {ButtonsTop():0})");
+            Ok(wide > 20 && ButtonsTop() > 20 && buttons.ActualWidth <= 200 && buttons.TranslatePoint(new Point(), header).X < 4, $"the note and folder buttons are under the tabs, at their left ({wide:0}, {ButtonsTop():0})");
             Shot(border, Path.Combine(outDir, "sections-narrow.png"));
             ((ColumnDefinition)view.FindName("SideCol")).Width = new GridLength(270);
             Pump(100);
@@ -1392,6 +1392,60 @@ public static class SelfTest
             win.Close();
         }
         SectionColorTests(outDir, store, settings);
+        {
+            var cw = new MainWindow(store, settings);
+            CalculatorTests(outDir, cw);
+            cw.Sync.Dispose();
+            cw.Close();
+        }
+    }
+
+    /// <summary>The calculator: its sums, and its way into the note.</summary>
+    private static void CalculatorTests(string outDir, MainWindow win)
+    {
+        foreach (var (sum, want) in new (string, string?)[]
+        {
+            ("12*3", "36"), ("12 x 3", "36"), ("12×3", "36"), ("7/2", "3.5"), ("7÷2", "3.5"), ("2+3*4", "14"), ("(2+3)*4", "20"), ("2^10", "1024"), ("2^3^2", "512"),
+            ("-5+2", "-3"), ("10-−3", "13"), ("50%", "0.5"), ("200+10%", "220"), ("200-25%", "150"), ("80*25%", "20"), ("1,250.50+1", "1251.5"), ("0.1+0.2", "0.3"),
+            ("1/3", "0.3333333333"), ("(1+2", "3"), ("10/0", null), ("", null), ("12*", null), ("abc", null), ("1e5", null), ("99999999*99999999", "9999999800000001"[..0] + "9.9999998E+15"), ("3-3", "0"),
+        })
+        {
+            var got = Calc.Evaluate(sum) is { } v ? Calc.Format(v) : null;
+            Ok(got == want, $"calculator: {(sum.Length == 0 ? "(nothing)" : sum)} = {got ?? "no answer"}");
+        }
+        var view = win.View;
+        var calc = new Calculator { Insert = view.InsertAnswer, Sum = "12*3" };
+        calc.Keep();
+        Ok(calc.Sum == "36", "Enter (or =) keeps the answer to carry on from");
+        calc.Press("×"); calc.Press("2");
+        Ok(calc.Answer == "72", "carrying on from it");
+        calc.Press("⌫");
+        calc.Press("4");
+        calc.Press("C");
+        Ok(calc.Sum == "" && calc.Answer is null, "⌫ and C");
+        calc.Sum = "1250*1.08";
+        var host = new Border { Child = calc, Padding = new Thickness(20) };
+        host.SetResourceReference(Border.BackgroundProperty, "WindowBg");
+        using (Host(host, 320, 440)) { Pump(150); Shot(host, Path.Combine(outDir, "calculator.png")); }
+        host.Child = null;
+        // into the note
+        var note = win.View.Editor;
+        view.NewNote();
+        var id = view.OpenNoteId!;
+        view.Editor.Document.Blocks.Clear();
+        view.Editor.Document.Blocks.Add(new Paragraph(new Run("Budget 1250 * 1.08")));
+        var run = (Run)((Paragraph)note.Document.Blocks.FirstBlock).Inlines.FirstInline;
+        note.Selection.Select(run.ContentStart.GetPositionAtOffset(7)!, run.ContentEnd);
+        Ok(view.SelectedSum() == "1250 * 1.08", $"a sum selected in the note is what it starts with ({view.SelectedSum()})");
+        Ok(view.InsertAnswer("1350") && new TextRange(note.Document.ContentStart, note.Document.ContentEnd).Text.Trim() == "Budget 1250 * 1.08 = 1350" && view.HasUnsaved, "Put in note: after the selected sum, as = answer");
+        Ok(view.InsertAnswer("7") && new TextRange(note.Document.ContentStart, note.Document.ContentEnd).Text.Trim() == "Budget 1250 * 1.08 = 13507", "with nothing selected, at the caret");
+        note.Selection.Select(run.ContentStart, run.ContentStart.GetPositionAtOffset(6)!);
+        Ok(view.SelectedSum() == "", "words that aren't a sum: it starts empty");
+        view.SaveNow();
+        view.CloseNote();
+        view.Store.Purge(id);
+        Ok(!view.InsertAnswer("1"), "with no note open there's nowhere to put it");
+        view.BuildTree();
     }
 
     /// <summary>Checklists: making them, ticking, Enter, Tab, Undo, saving, copying and pasting.</summary>
