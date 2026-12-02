@@ -1439,6 +1439,11 @@ public static class SelfTest
         chost.Child = null;
         cwin.Close();
         File.Delete(Path.Combine(AppPaths.DataDir, "windows.json"));
+        // dragged inside the main window it goes along with it; outside, or half in, it stays
+        var mainAt = new Rect(100, 100, 1200, 800);
+        Ok(Calculator.Along(mainAt, new Point(300, 150), new Rect(900, 300, 270, 400)) == new Point(1100, 350), "inside the main window: moves along with it");
+        Ok(Calculator.Along(mainAt, new Point(300, 150), new Rect(1200, 300, 270, 400)) is null && Calculator.Along(mainAt, new Point(300, 150), new Rect(1400, 300, 270, 400)) is null, "half in or outside: stays put");
+        Ok(Calculator.Along(Rect.Empty, new Point(300, 150), new Rect(900, 300, 270, 400)) is null, "(after being minimized: stays put)");
         var calc = new Calculator { Insert = view.InsertAnswer, Sum = "12*3" };
         calc.Keep();
         Ok(calc.Sum == "36", "Enter (or =) keeps the answer to carry on from");

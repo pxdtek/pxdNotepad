@@ -47,7 +47,7 @@ each line's size, a distraction-free writing mode, dark and light themes, and en
   smeared, but copying it gives the real text. Blurred text is left out of search, previews and tooltips (shown as
   ••••••), stays blurred after a restart and on synced PCs. Hover it and click to show it for the moment (dashed outline; it blurs again on a second click, after 30 seconds, or on another note or tab). Right-click → *Unblur* to make it plain text again.
 - **Calculator** (`Ctrl+Shift+C`, or the button at the end of the toolbar's second row), in a little window you can drag
-  anywhere (it opens there next time): type a sum (`12 x 3`, `200 + 10%`, `2^10`, brackets)
+  anywhere (it opens there next time; left inside the main window, it moves along with it): type a sum (`12 x 3`, `200 + 10%`, `2^10`, brackets)
   and the answer shows as you type; Enter carries on from it. *Put in note* adds it at the caret; select a sum in the note
   first and it opens with that sum, and its answer goes after it (`= 36`).
 - **Checklists** (`Ctrl+Shift+K`, or the button by the bullets): click a box or press `Ctrl+Enter` to check an item off;

@@ -163,6 +163,40 @@ public sealed class Calculator : Border
     /// Its window: a slim title bar to drag it by, and the spot it was left at remembered (the first time it opens
     /// under <paramref name="anchor"/>). Esc or × closes it. Not shown here: the caller shows it.
     /// </summary>
+    /// <summary>
+    /// Left inside the main window, it goes along when that's moved, keeping its place in it. Anywhere else (or only
+    /// partly inside) it stays put.
+    /// </summary>
+    private static void Follow(Window w, Window owner)
+    {
+        var was = Bounds(owner);
+        owner.LocationChanged += (_, _) =>
+        {
+            var now = Bounds(owner);
+            if (w.IsVisible && Along(was, now.TopLeft, Bounds(w)) is { } to)
+            {
+                w.Left = to.X;
+                w.Top = to.Y;
+            }
+            was = now;
+        };
+        owner.SizeChanged += (_, _) => was = Bounds(owner);
+        owner.StateChanged += (_, _) => was = Bounds(owner);
+        w.Closed += (_, _) => was = Rect.Empty;
+    }
+
+    private static Rect Bounds(Window w) => w.WindowState == WindowState.Minimized || double.IsNaN(w.Left) ? Rect.Empty : new Rect(w.Left, w.Top, w.ActualWidth, w.ActualHeight);
+
+    /// <summary>Where the calculator goes when the main window moves from <paramref name="before"/> to <paramref name="to"/> (null: it stays).</summary>
+    public static Point? Along(Rect before, Point to, Rect calc)
+    {
+        if (before.IsEmpty || calc.IsEmpty) return null;
+        var room = Rect.Inflate(before, 1, 1);
+        if (!room.Contains(calc)) return null;
+        var (dx, dy) = (to.X - before.X, to.Y - before.Y);
+        return dx == 0 && dy == 0 ? null : new Point(calc.X + dx, calc.Y + dy);
+    }
+
     public static Window MakeWindow(Window? owner, UIElement? anchor, string sum, Func<string, bool>? insert)
     {
         var calc = new Calculator { Insert = insert, Sum = sum, CornerRadius = new CornerRadius(0), BorderThickness = new Thickness(0) };
@@ -196,6 +230,7 @@ public sealed class Calculator : Border
         pxdStandard.Chrome.RememberPlacement(w, "calculator");
         Fit();   // (it keeps where it was, not how big: that's always just its keys)
         calc.Done += w.Close;
+        if (owner is not null) Follow(w, owner);
         w.Activated += (_, _) => calc.FocusSum();
         return w;
     }
