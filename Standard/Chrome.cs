@@ -56,6 +56,15 @@ public static class Chrome
             foreach (var b in Sized) b.Width = w;
         }
 
+        /// <summary>The bar in other colors (resource keys): its background, and its title and buttons' glyphs.</summary>
+        public void Tint(string background, string text)
+        {
+            Grid.SetResourceReference(Panel.BackgroundProperty, background);
+            Title.SetResourceReference(TextBlock.ForegroundProperty, text);
+            foreach (var b in Sized)
+                if (b is ContentControl { Content: System.Windows.Shapes.Shape s }) s.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, text);
+        }
+
         public void SetHeight(double h)
         {
             Grid.Height = h;

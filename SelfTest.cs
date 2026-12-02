@@ -1422,6 +1422,15 @@ public static class SelfTest
         File.WriteAllText(Path.Combine(AppPaths.DataDir, "windows.json"), "{\"calculator\":{\"X\":40,\"Y\":50,\"Width\":270,\"Height\":420,\"Maximized\":false}}");
         var cwin = Calculator.MakeWindow(null, null, "2+2", null);
         Ok(cwin.Left == 40 && cwin.Top == 50 && cwin.ResizeMode != ResizeMode.CanResize && cwin.Title == "Calculator", $"the calculator's window opens where it was left ({cwin.Left}, {cwin.Top})");
+        var cbody = (FrameworkElement)cwin.Content;
+        cbody.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        var tall = cwin.Height;
+        Ok(cwin.SizeToContent == SizeToContent.Manual && Math.Abs(cwin.Width - cbody.DesiredSize.Width) < 1.5 && Math.Abs(tall - cbody.DesiredSize.Height) < 1.5, $"sized to just its keys by hand (sizing itself leaves a black band): {cwin.Width:0} x {tall:0}");
+        var inCalc = (Calculator)((Border)((DockPanel)((Border)((Grid)cwin.Content).Children[0]).Child).Children[1]);
+        inCalc.Keep();
+        Ok(cwin.Height > tall + 10, $"a past sum shown above: the window grows to fit it ({tall:0} → {cwin.Height:0})");
+        var cbar = (Border)((DockPanel)((Border)((Grid)cwin.Content).Children[0]).Child).Children[0];
+        Ok(((Grid)cbar.Child).Background is SolidColorBrush cb && cb.Color == ((SolidColorBrush)Application.Current.FindResource("Accent")).Color, "its title bar is in the section's color");
         var cframe = (FrameworkElement)cwin.Content;
         cwin.Content = null;
         var chost = new Border { Child = cframe };

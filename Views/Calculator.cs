@@ -23,6 +23,9 @@ public sealed class Calculator : Border
     /// <summary>Puts text into the note (null: there's no note to put it in).</summary>
     public Func<string, bool>? Insert { get; set; }
     public event Action? Done;
+    /// <summary>Its height changed (a past sum shown or gone): its window fits itself to it.</summary>
+    public event Action? Resized;
+    private int _shownPast = -1;
 
     public Calculator()
     {
@@ -143,6 +146,8 @@ public sealed class Calculator : Border
         var sum = _sum.Text.Trim();
         _answer.Text = a is null ? sum.Length == 0 ? " " : "…" : "= " + a;
         _insert.IsEnabled = a is not null && Insert is not null;
+        var grew = _past.Count != _shownPast;
+        _shownPast = _past.Count;
         _history.Children.Clear();
         foreach (var (s, ans) in _past)
         {
@@ -151,6 +156,7 @@ public sealed class Calculator : Border
             line.MouseLeftButtonUp += (_, _) => { Sum = s; FocusSum(); };
             _history.Children.Add(line);
         }
+        if (grew) Resized?.Invoke();
     }
 
     /// <summary>
@@ -160,9 +166,12 @@ public sealed class Calculator : Border
     public static Window MakeWindow(Window? owner, UIElement? anchor, string sum, Func<string, bool>? insert)
     {
         var calc = new Calculator { Insert = insert, Sum = sum, CornerRadius = new CornerRadius(0), BorderThickness = new Thickness(0) };
-        var w = new Window { Owner = owner, SizeToContent = SizeToContent.WidthAndHeight, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.Manual };
+        // Its size is worked out here, not left to the window (SizeToContent): with our own title bar that leaves a
+        // black band along the right and bottom edges.
+        var w = new Window { Owner = owner, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.Manual };
         var bar = pxdStandard.Chrome.Apply(w, "Calculator", calc, BrandIcon.Image, resizable: false);
         bar.SetHeight(28);
+        bar.Tint("Accent", "AccentText");   // the color of the section that's shown
         bar.SetButtonWidth(30);
         if (anchor is not null && PresentationSource.FromVisual(anchor) is not null)
         {
@@ -172,7 +181,20 @@ public sealed class Calculator : Border
             w.Left = at.X / scale;
             w.Top = at.Y / scale;
         }
+        void Fit()
+        {
+            var content = (FrameworkElement)w.Content;
+            // (what's inside has changed: everything it's in measures again, not from what it remembers)
+            for (DependencyObject? e = calc._history; e is not null; e = VisualTreeHelper.GetParent(e) ?? LogicalTreeHelper.GetParent(e))
+                (e as UIElement)?.InvalidateMeasure();
+            content.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            w.Width = Math.Ceiling(content.DesiredSize.Width);
+            w.Height = Math.Ceiling(content.DesiredSize.Height);
+        }
+        Fit();
+        calc.Resized += Fit;
         pxdStandard.Chrome.RememberPlacement(w, "calculator");
+        Fit();   // (it keeps where it was, not how big: that's always just its keys)
         calc.Done += w.Close;
         w.Activated += (_, _) => calc.FocusSum();
         return w;
