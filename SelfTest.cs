@@ -549,8 +549,36 @@ public static class SelfTest
             Ok(se2.Search(DateOnly.FromDateTime(DateTime.Now).ToString("yyyy-MM-dd"), 10, out _).Any(h => h.Id == journal), "a day's date finds the note in search");
         Gutter_Check(view);
         Shot(border, Path.Combine(outDir, "daily.png"));
+        var withDates = store.Load(journal)!.Doc;
         view.ToggleDaily();
-        Ok(!view.DailyOn && !DocSerializer.ReadDaily(store.Load(journal)!.Doc) && store.Load(journal)!.Doc.Contains("\"d\":"), "turning it off keeps the existing date lines");
+        var without = store.Load(journal)!;
+        Ok(!view.DailyOn && !DocSerializer.ReadDaily(without.Doc) && !without.Doc.Contains("\"d\":") && without.Doc.Contains("Fixed the router.") && without.Doc.Contains("Called the ISP."), "turning it off takes the date lines out, and nothing else");
+        view.ToggleDaily();
+        Ok(store.Load(journal)!.Doc == withDates, "turning it back on puts them back where they were");
+        view.ToggleDaily();
+        ed2.Undo();
+        Ok(ed2.Document.Blocks.OfType<BlockUIContainer>().Count(b => Embedded.DateOf(b) is not null) == 2, "Undo brings them back too");
+        view.ToggleDaily();
+        Ok(store.Load(journal)!.Doc == withDates, "(and then turning it on doesn't add them twice)");
+        view.ToggleDaily();
+        view.OpenNote(plainNote, []);
+        view.OpenNote(journal, []);
+        Ok(!view.DailyOn && store.Load(journal)!.Doc == without.Doc, "and off they stay");
+        {
+            // every tab of the note; a page with nothing but a date line keeps an empty line to write on
+            var tabbedLog = store.NewNote(null, "Tabbed log", $$"""{"v":1,"daily":1,"tabs":[{"n":"A","b":[{"d":"{{yesterday}}"},{"p":[{"t":"one"}]}]},{"n":"B","b":[{"d":"{{yesterday}}"}]},{"n":"C","b":[{"p":[{"t":"x"}]},{"d":"{{yesterday}}"},{"l":"check","k":[1],"i":[[{"p":[{"t":"done"}]}]]}]}]}""", "");
+            view.OpenNote(tabbedLog, []);
+            Pump(80);
+            view.ToggleDaily();
+            var off = store.Load(tabbedLog)!.Doc;
+            Ok(!off.Contains("\"d\":") && off.Contains("\"k\":[1]") && view.Tabs.All(t => t.Doc.Blocks.Count > 0), "it's every tab of the note");
+            view.ToggleDaily();
+            var on = store.Load(tabbedLog)!.Doc;
+            Ok(on.Split("\"d\":").Length - 1 == 3 && on.Contains("\"k\":[1]"), "and every tab gets them back");
+            view.CloseNote();
+            store.Purge(tabbedLog);
+            view.BuildTree();
+        }
         view.OpenNote(id, []);
         Pump(100);
 

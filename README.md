@@ -26,7 +26,8 @@ each line's size, a distraction-free writing mode, dark and light themes, and en
   writing mode's title bar keeps it on top of other windows, like a sticky note.
 - **Date each day's entries** (per note; new notes start with it on, which Settings → Text can change: the calendar button on the toolbar, or right-click
   the note): for running logs. The first thing you write on a new day gets a line across with the day's date above it.
-  Editing older text doesn't add one. Dates are searchable (`2026-11-15` or the written-out date).
+  Editing older text doesn't add one. Turning it off takes the date lines out (back on puts them back while the note is
+  open). Dates are searchable (`2026-11-15` or the written-out date).
 - **Tabs inside a note** (`Ctrl+T`, or *+ Tab* under the title): each tab is its own page. Double-click a tab to
   rename it, right-click to move or delete it, `Ctrl+PgDn` / `Ctrl+PgUp` to switch. Search looks in every tab's text (not the tab names),
   says which tab it found the words in, and opens that tab.

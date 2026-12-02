@@ -249,6 +249,7 @@ public partial class MainView
             LoadTabs(full.Doc, full.Body);
             if (!keepScroll && terms.Length == 0) ApplySpot(id);   // back where you left it
             _daily = DocSerializer.ReadDaily(full.Doc);
+            _datesOut.Clear();
             ShowDocument(_tabs[_tab].Doc);
             TitleBox.Text = full.Title;
             _openId = id;
@@ -623,9 +624,62 @@ public partial class MainView
         if (_openId is null || Editor.IsReadOnly) { _dailyButton.IsChecked = _daily; return; }
         _daily = !_daily;
         _dailyButton.IsChecked = _daily;
+        var n = 0;
+        if (_daily) PutDatesBack();
+        else n = TakeDatesOut();
         _dirty = true;
         SaveNow();
-        SaveState.Text = _daily ? "Each day's entries get a date line" : "Date lines off (existing ones stay)";
+        SaveState.Text = _daily ? "Each day's entries get a date line" : n == 0 ? "Date lines off" : $"Date lines off, {n} removed (turn it back on to put {(n == 1 ? "it" : "them")} back)";
+    }
+
+    // The date lines taken out by turning dates off, and what each was above (null: the end of the page). They can come
+    // back as long as the note stays open, in every tab (Undo only reaches the tab that's shown).
+    private readonly List<(FlowDocument Doc, DateOnly Day, Block? Above)> _datesOut = [];
+
+    private int TakeDatesOut()
+    {
+        _datesOut.Clear();
+        Editor.BeginChange();
+        try
+        {
+            foreach (var doc in _tabs.Select(t => t.Doc))
+            {
+                foreach (var b in doc.Blocks.ToList())
+                {
+                    if (b is not BlockUIContainer u || Embedded.DateOf(u) is not { } day) continue;
+                    var above = u.NextBlock;
+                    while (above is BlockUIContainer x && Embedded.DateOf(x) is not null) above = above.NextBlock;
+                    _datesOut.Add((doc, day, above));
+                    doc.Blocks.Remove(u);
+                }
+                if (doc.Blocks.Count == 0) doc.Blocks.Add(new Paragraph());
+            }
+        }
+        finally
+        {
+            Editor.EndChange();
+        }
+        return _datesOut.Count;
+    }
+
+    private void PutDatesBack()
+    {
+        Editor.BeginChange();
+        try
+        {
+            foreach (var (doc, day, above) in _datesOut)
+            {
+                // (already there: Undo brought it back) (its line is gone since: so is the place it goes)
+                if (doc.Blocks.OfType<BlockUIContainer>().Any(u => Embedded.DateOf(u) == day)) continue;
+                if (above is null) doc.Blocks.Add(Embedded.Divider(day));
+                else if (ReferenceEquals(above.Parent, doc)) doc.Blocks.InsertBefore(above, Embedded.Divider(day));
+            }
+        }
+        finally
+        {
+            Editor.EndChange();
+        }
+        _datesOut.Clear();
     }
 
     public bool DailyOn => _daily;
