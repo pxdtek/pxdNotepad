@@ -4,7 +4,7 @@ namespace pxdStandard;
 
 /// <summary>
 /// pxd App Standard 6 (update before anything opens), without making the start wait for the web: the check runs
-/// while the window is being built, and the window shows only once it's answered (or after a few seconds, when the
+/// while the window is being built, and the window shows only once it's answered (or after 2 seconds, when the
 /// next start checks again). If there's an update it's applied before anything shows, as with pxdUpdate.BeforeStart,
 /// which this follows step by step using pxdUpdate's own parts.
 /// </summary>
@@ -47,7 +47,8 @@ public static class UpdateAtStart
         if (check is null) return false;
         try
         {
-            if (!check.Wait(TimeSpan.FromSeconds(5)) || check.Result is not { } plan) return false;
+            // a slow or stuck network holds the window up 2 s at most (the check every few hours while it is open finds it later)
+            if (!check.Wait(TimeSpan.FromSeconds(2)) || check.Result is not { } plan) return false;
             var exe = Environment.ProcessPath!;
             return Task.Run(() => pxdUpdate.ApplyAsync(plan.Zip, plan.Sum, Path.GetDirectoryName(exe)!, exe, args)).GetAwaiter().GetResult();
         }

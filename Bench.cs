@@ -235,8 +235,30 @@ public static class Bench
             var store = new NoteStore();
             Say($"start: open database        {sw.ElapsedMilliseconds,6} ms");
             sw.Restart();
+            if (Environment.GetEnvironmentVariable("PXDN_BENCH_CONTROLS") == "1")
+            {
+                var c0 = Stopwatch.StartNew();
+                var made = new FrameworkElement[] { new System.Windows.Controls.TreeView(), new TreeViewItem(), new RichTextBox(), new GridSplitter(), new WrapPanel(), new DockPanel(), new ScrollViewer(), new TextBox(), new Button(), new System.Windows.Controls.Primitives.ToggleButton(), new ComboBox(), new ListBox(), new Border(), new TextBlock(), new System.Windows.Shapes.Path(), new ItemsControl(), new Image(), new UserControl(), new Grid(), new StackPanel() };
+                foreach (var m in made) { m.Measure(new Size(400, 400)); }
+                Say($"  making each control once (no XAML)  {c0.Elapsed.TotalMilliseconds,6:0.0} ms");
+                c0.Restart();
+                _ = System.Windows.Markup.XamlReader.Parse("<Border xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'><TextBlock Text='x'/></Border>");
+                Say($"  the XAML reader, first use          {c0.Elapsed.TotalMilliseconds,6:0.0} ms");
+            }
+            Marks.Reset();
             var win = new MainWindow(store, settings);
             Say($"start: build window         {sw.ElapsedMilliseconds,6} ms");
+            if (Environment.GetEnvironmentVariable("PXDN_BENCH_PARTS") == "1")
+                foreach (var (what, took) in Marks.List) Say($"  {what,-30} {took,6:0.0} ms");
+            if (Environment.GetEnvironmentVariable("PXDN_BENCH_PARTS") == "1")
+            {
+                Marks.Reset();
+                var again = new MainWindow(store, settings);
+                Say("  a second window, warm:");
+                foreach (var (what, took) in Marks.List.Where(m => m.Ms > 2)) Say($"  {what,-30} {took,6:0.0} ms");
+                again.Sync.Dispose();
+                again.Close();
+            }
             upd?.Wait();
             Say($"start: ready to show window {toWindow.ElapsedMilliseconds,6} ms (with the update check)");
             sw.Restart();
@@ -262,6 +284,38 @@ public static class Bench
             view.OpenNote(longId, []);
             Idle();
             Say($"open the 3000-line note     {sw.ElapsedMilliseconds,6} ms");
+            if (Environment.GetEnvironmentVariable("PXDN_BENCH_PARTS") == "1")
+            {
+                // where opening it goes: reading the saved note, shortening links, the editor's layout
+                var json = store.Load(longId)!.Doc;
+                var t = Stopwatch.StartNew();
+                for (var k = 0; k < 5; k++) { var d = new FlowDocument(); DocSerializer.Read(d, json); }
+                Say($"  open: reading the note           {t.Elapsed.TotalMilliseconds / 5,6:0.0} ms");
+                var doc = new FlowDocument();
+                DocSerializer.Read(doc, json);
+                t.Restart();
+                LinkShortener.Shorten(doc);
+                Say($"  open: shortening links           {t.Elapsed.TotalMilliseconds,6:0.0} ms");
+                t.Restart();
+                view.Index.Invalidate();
+                _ = view.Index.Paragraphs;
+                Say($"  open: the note's map (DocIndex)  {t.Elapsed.TotalMilliseconds,6:0.0} ms");
+                view.CloseNote();
+                Idle();
+                System.Windows.Controls.SpellCheck.SetIsEnabled(view.Editor, false);
+                t.Restart();
+                view.OpenNote(longId, []);
+                Idle();
+                Say($"  open: again, spell check off     {t.Elapsed.TotalMilliseconds,6:0.0} ms");
+                view.Gutter.Visibility = Visibility.Collapsed;
+                view.CloseNote(); Idle();
+                t.Restart();
+                view.OpenNote(longId, []);
+                Idle();
+                Say($"  open: + no line numbers          {t.Elapsed.TotalMilliseconds,6:0.0} ms");
+                view.Gutter.Visibility = Visibility.Visible;
+                System.Windows.Controls.SpellCheck.SetIsEnabled(view.Editor, true);
+            }
             view.Editor.ScrollToEnd();
             view.Editor.CaretPosition = view.Editor.Document.ContentEnd.GetInsertionPosition(LogicalDirection.Backward);
             Idle();
@@ -279,9 +333,15 @@ public static class Bench
                     times.Add(sw.Elapsed.TotalMilliseconds);
                 }
                 times.Sort();
-                Say($"typing, 3000 lines, {what,-22} median {times[times.Count / 2],6:0.0} ms, slowest {times[^1]:0.0} ms per key");
+                if (what != "warming up") Say($"typing, 3000 lines, {what,-22} median {times[times.Count / 2],6:0.0} ms, slowest {times[^1]:0.0} ms per key");
             }
             Type("everything on:");
+            if (Environment.GetEnvironmentVariable("PXDN_BENCH_LONG") == "1")
+            {
+                // a while later (after ~600 more keys): what it settles to
+                for (var round = 0; round < 15; round++) Type("warming up");
+                Type("after 600 more keys:");
+            }
             if (Environment.GetEnvironmentVariable("PXDN_BENCH_PARTS") == "1")
             {
                 sw.Restart();

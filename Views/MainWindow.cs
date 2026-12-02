@@ -37,6 +37,7 @@ public sealed class MainWindow : Window
         MinWidth = 300;
         MinHeight = 150;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        Marks.Mark("window: before view");
         View = new MainView(store, settings);
 
         _syncIcon = new Path { Data = Geometry.Parse(CloudGlyph), Width = 17, Height = 17, StrokeThickness = 1.4, Stretch = Stretch.None, StrokeLineJoin = PenLineJoin.Round };
@@ -69,6 +70,7 @@ public sealed class MainWindow : Window
         extras.Children.Add(gear);
         _barButtons.AddRange([_syncButton, side, _pin, focus, theme, gear]);
 
+        Marks.Mark("window: title buttons");
         _bar = Chrome.Apply(this, "pxd Notepad", View, BrandIcon.Image, resizable: true, extras: extras, center: View.SearchBar);
         _bar.AddLine("FrameAccent", 2);   // the section's color, all the way round
         View.LayoutModeChanged += ApplyMode;
@@ -77,11 +79,13 @@ public sealed class MainWindow : Window
         // Each mode has its own remembered spot: the window opens in the one it was closed in.
         _placement = Chrome.RememberPlacement(this, settings.Focus ? WritingSpot : NormalSpot);
 
+        Marks.Mark("window: chrome + placement");
         Sync = new SyncService(AppPaths.Database, () => (_settings.SyncServer, _settings.GetSyncKey()));
         View.Sync = Sync;
         Sync.StatusChanged += s => Dispatcher.BeginInvoke(() => ShowSync(s));
         Sync.RemoteChanged += c => Dispatcher.BeginInvoke(() => View.OnRemoteChanges(c));
         ShowSync(Sync.Status);
+        Marks.Mark("window: sync");
         View.UpdateClicked += () => OpenSettings(page: "about");
         _updates.Tick += async (_, _) => await LookForUpdate();
         if (AppInfo.UpdatesItself) _updates.Start();   // (the first look is at start, before this window)

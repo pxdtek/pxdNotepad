@@ -32,7 +32,9 @@ public partial class MainView : UserControl
 
     public MainView(NoteStore store, AppSettings settings, string? dbPath = null)
     {
+        Marks.Mark("view: before");
         InitializeComponent();
+        Marks.Mark("view: its XAML");
         _store = store;
         _settings = settings;
         _images = new ImageStore(store.Connection);
@@ -40,6 +42,7 @@ public partial class MainView : UserControl
         _tags.Changed += () => Sync?.Kick(TimeSpan.FromSeconds(4));
         ImageBox.Store = _images;
         _search = new SearchEngine(dbPath);
+        Marks.Mark("view: stores + search");
         _images.Changed += () => Sync?.Kick(TimeSpan.FromSeconds(4));
         _store.Changed += () => Sync?.Kick(TimeSpan.FromSeconds(4));
 
@@ -93,17 +96,24 @@ public partial class MainView : UserControl
         NewFolderButton.Click += (_, _) => NewFolder(SelectedFolder());
         CollapseAllButton.Click += (_, _) => ToggleAllFolders();
 
+        Marks.Mark("view: tree events");
         SetupEditor();
+        Marks.Mark("view: editor + toolbar");
         FixTabbedSearchText();
+        Marks.Mark("view: tab search fix check");
         // Today's size for the growth chart: it measures the whole file, so it waits until the window is up and idle.
         Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, () => { try { _store.RecordUsage(); } catch { /* history only */ } });
         BuildSearch();
+        Marks.Mark("view: search bar");
         _section = settings.Section;
         BuildTree();
+        Marks.Mark("view: tree");
         if (settings.LastNote is { } last && _store.Load(last) is { Trashed: false })
             OpenNote(last, []);
+        Marks.Mark("view: last note");
         ApplyLayoutMode();
         PreviewKeyDown += OnKeys;
+        Marks.Mark("view: layout mode");
     }
 
     public void SaveLayout()

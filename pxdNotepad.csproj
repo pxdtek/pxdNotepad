@@ -10,7 +10,7 @@
     <RootNamespace>pxdNotepad</RootNamespace>
     <AssemblyName>pxdNotepad</AssemblyName>
     <StartupObject>pxdNotepad.Program</StartupObject>
-    <Version>1.18.0</Version>
+    <Version>1.18.1</Version>
     <Product>pxd Notepad</Product>
     <Company>pxd</Company>
     <Copyright>pxd</Copyright>
@@ -19,6 +19,8 @@
     <SelfContained>false</SelfContained>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <TieredPGO>true</TieredPGO>
+    <!-- one garbage collector thread, no background one: 15-30 MB less memory; the heap is a few MB, so its pauses are too short to notice -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <InvariantGlobalization>false</InvariantGlobalization>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
   </PropertyGroup>
