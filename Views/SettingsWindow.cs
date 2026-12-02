@@ -192,6 +192,28 @@ public sealed partial class SettingsWindow : Window
             row.Children.Add(remove);
         }
         _filesBox.Children.Add(row);
+        BuildTerminal();
+    }
+
+    /// <summary>The pxd command: edit a file in a terminal, Vim style ("pxd note.txt").</summary>
+    private void BuildTerminal()
+    {
+        if (!TerminalCommand.Shipped && Environment.GetEnvironmentVariable("PXDNOTEPAD_PRETEND_PXD") != "1") return;
+        var head = new TextBlock { Text = "In a terminal", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 24, 0, 0) };
+        _filesBox.Children.Add(head);
+        var on = TerminalCommand.IsOn();
+        _filesBox.Children.Add(Note(on
+            ? "pxd is on your PATH: in a terminal opened from now on, type pxd and a file name (pxd note.txt) to edit it there, Vim style. A file that isn't there is made when you save it (:w). Type pxd --help for the keys."
+            : "Edit text files in a terminal, Vim style: pxd note.txt opens it (or makes it when you first save, :w). This adds pxd Notepad's folder to your PATH (just for you, no admin)."));
+        var b = new Button { Content = on ? "Remove the pxd command" : "Add the pxd command", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 10, 0, 0) };
+        if (!on) b.SetResourceReference(StyleProperty, "AccentButton");
+        b.Click += (_, _) =>
+        {
+            try { TerminalCommand.Set(!on); }
+            catch (Exception e) { Dialogs.Info(this, "pxd command", "Windows didn't allow it: " + e.Message); }
+            BuildFiles();
+        };
+        _filesBox.Children.Add(b);
     }
 
     public SettingsWindow(AppSettings settings, SyncService sync, MainView view)

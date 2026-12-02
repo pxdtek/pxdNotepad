@@ -80,6 +80,22 @@ each line's size, a distraction-free writing mode, dark and light themes, and en
 
 ![Sections](docs/screenshot-sections.png)
 
+## pxd: editing in a terminal
+
+`pxd note.txt` edits a file right in the terminal, Vim style (it starts in about a hundredth of a second). A file that isn't
+there is made when you first save it. Turn the command on in Settings → Text files → *Add the pxd command* (it adds
+pxd Notepad's folder to your PATH, just for you). `pxd --help` lists the keys; `pxd +12 file` opens at line 12.
+
+What works, as in Vim: normal, insert, replace, visual and visual-line modes; counts; `h j k l w b e W B E ge 0 ^ $ gg G
+f t F T ; , % { } H M L n N * #`; operators `d c y > < g~ gu gU` with any motion or text object (`iw aw iW i" a" i( a(
+i{ i[ i< ip ap`); `x X D C s S r R J ~ p P Y . u Ctrl+R`, `o O i a I A`; registers (`"a`–`"z`, `"A` to add, `"+` the
+Windows clipboard); `/ ?` search (with .NET patterns, plus Vim's `< > ( )`); Ctrl+D/U/F/B/E/Y, `zz zt zb`;
+and `:w :q :wq :x :q! :e :saveas :s :%s :g :v :d :y :m :t :j :sort :norm :noh :set nu rnu ic et ts sw ff`, with ranges
+(`%  .  $  N,M  '<,'>  +N  /pat/`). Encoding, byte-order mark and line endings are kept as the file had them.
+
+Not there (yet): macros, marks, split windows, plugins and a vimrc, syntax colours, wrapping long lines (they scroll
+sideways), and the Microsoft Store version doesn't include pxd.
+
 ## Updates
 
 It checks for a newer version each time it starts and installs it before it opens (from pxdtek.com's copy of the GitHub

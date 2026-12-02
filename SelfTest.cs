@@ -1392,11 +1392,40 @@ public static class SelfTest
             win.Close();
         }
         SectionColorTests(outDir, store, settings);
+        TerminalCommandTests();
         {
             var cw = new MainWindow(store, settings);
             CalculatorTests(outDir, cw);
             cw.Sync.Dispose();
             cw.Close();
+        }
+    }
+
+    /// <summary>The pxd command: the app's folder added to (and taken off) the user's PATH, nothing else touched.</summary>
+    private static void TerminalCommandTests()
+    {
+        var key = @"Software\pxdNotepadSelfTest\Environment";
+        Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(@"Software\pxdNotepadSelfTest", false);
+        using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(key))
+            k.SetValue("Path", @"%USERPROFILE%\bin;C:\Tools", Microsoft.Win32.RegistryValueKind.ExpandString);
+        TerminalCommand.Key = key;
+        try
+        {
+            const string folder = @"C:\Users\someone\Apps\pxdNotepad";
+            Ok(!TerminalCommand.IsOn(folder), "pxd command: off to start with");
+            TerminalCommand.Set(true, folder);
+            string Raw() { using var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(key)!; return (string)k.GetValue("Path", null, Microsoft.Win32.RegistryValueOptions.DoNotExpandEnvironmentNames)!; }
+            Ok(TerminalCommand.IsOn(folder) && Raw() == @"%USERPROFILE%\bin;C:\Tools;" + folder, $"on: the folder goes at the end of the user's PATH, the rest as it was ({Raw()})");
+            TerminalCommand.Set(true, folder + "\\");
+            Ok(Raw().Split(';').Count(p => p.TrimEnd('\\').EndsWith("pxdNotepad")) == 1, "never twice");
+            TerminalCommand.Set(false, folder);
+            using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(key)!)
+                Ok(!TerminalCommand.IsOn(folder) && Raw() == @"%USERPROFILE%\bin;C:\Tools" && k.GetValueKind("Path") == Microsoft.Win32.RegistryValueKind.ExpandString, $"off: back as it was, %variables% and all ({Raw()})");
+        }
+        finally
+        {
+            TerminalCommand.Key = "Environment";
+            Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(@"Software\pxdNotepadSelfTest", false);
         }
     }
 

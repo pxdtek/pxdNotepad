@@ -10,7 +10,7 @@
     <RootNamespace>pxdNotepad</RootNamespace>
     <AssemblyName>pxdNotepad</AssemblyName>
     <StartupObject>pxdNotepad.Program</StartupObject>
-    <Version>1.18.1</Version>
+    <Version>1.19.0</Version>
     <Product>pxd Notepad</Product>
     <Company>pxd</Company>
     <Copyright>pxd</Copyright>
@@ -37,11 +37,21 @@
   <ItemGroup Condition="'$(PxdBench)' != 'true'">
     <Compile Remove="Bench.cs;StoreShots.cs" />
   </ItemGroup>
+  <!-- the terminal editor (pxd.exe) is a project of its own -->
+  <ItemGroup>
+    <Compile Remove="cli/**" />
+    <None Remove="cli/**" />
+  </ItemGroup>
 
   <ItemGroup>
     <ApplicationDefinition Remove="App.xaml" />
     <Page Include="App.xaml" />
   </ItemGroup>
+
+  <!-- dotnet publish -p:WithPxd=true: pxd.exe (the terminal editor) goes in too. It's built natively by cli/build.ps1. -->
+  <Target Name="PublishPxd" AfterTargets="Publish" Condition="'$(WithPxd)' == 'true'">
+    <Exec Command="pwsh -NoProfile -File &quot;$(MSBuildProjectDirectory)\cli\build.ps1&quot; -Out &quot;$(PublishDir).&quot;" />
+  </Target>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.13" />
