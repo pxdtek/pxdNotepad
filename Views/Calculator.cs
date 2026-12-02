@@ -9,7 +9,7 @@ using System.Windows.Media;
 namespace pxdNotepad.Views;
 
 /// <summary>
-/// A small calculator that drops down from the title bar: type a sum (or click the keys), the answer shows as you
+/// A small calculator in a little window of its own (it stays where it's dragged to, next time too): type a sum (or click the keys), the answer shows as you
 /// type, Enter keeps it for the next sum, and it can go into the note at the caret. Nothing is kept once the app closes.
 /// </summary>
 public sealed class Calculator : Border
@@ -73,14 +73,13 @@ public sealed class Calculator : Border
         _insert = new Button { Content = "Put in note", Margin = new Thickness(2, 6, 2, 0), Padding = new Thickness(0, 5, 0, 5), Focusable = false, ToolTip = "The answer goes where the caret is in the note" };
         _insert.Click += (_, _) =>
         {
-            if (Answer is { } a && Insert?.Invoke(a) == true) Done?.Invoke();
+            if (Answer is { } a) Insert?.Invoke(a);   // (it stays open for the next sum)
         };
         var copy = new Button { Content = "Copy", Margin = new Thickness(2, 6, 2, 0), Padding = new Thickness(0, 5, 0, 5), Focusable = false };
         copy.Click += (_, _) =>
         {
             if (Answer is not { } a) return;
             try { Clipboard.SetText(a); } catch { /* busy */ }
-            Done?.Invoke();
         };
         var actions = new UniformGrid { Columns = 2 };
         actions.Children.Add(copy);
@@ -154,15 +153,29 @@ public sealed class Calculator : Border
         }
     }
 
-    /// <summary>Opens one under <paramref name="anchor"/>, starting with <paramref name="sum"/> (say, a sum selected in the note).</summary>
-    public static Popup Open(UIElement anchor, string sum, Func<string, bool>? insert)
+    /// <summary>
+    /// Its window: a slim title bar to drag it by, and the spot it was left at remembered (the first time it opens
+    /// under <paramref name="anchor"/>). Esc or × closes it. Not shown here: the caller shows it.
+    /// </summary>
+    public static Window MakeWindow(Window? owner, UIElement? anchor, string sum, Func<string, bool>? insert)
     {
-        var calc = new Calculator { Insert = insert, Sum = sum };
-        var popup = new Popup { Child = calc, PlacementTarget = anchor, Placement = PlacementMode.Bottom, StaysOpen = false, AllowsTransparency = true, PopupAnimation = PopupAnimation.None, VerticalOffset = 2 };
-        calc.Done += () => popup.IsOpen = false;
-        popup.Opened += (_, _) => calc.FocusSum();
-        popup.IsOpen = true;
-        return popup;
+        var calc = new Calculator { Insert = insert, Sum = sum, CornerRadius = new CornerRadius(0), BorderThickness = new Thickness(0) };
+        var w = new Window { Owner = owner, SizeToContent = SizeToContent.WidthAndHeight, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.Manual };
+        var bar = pxdStandard.Chrome.Apply(w, "Calculator", calc, BrandIcon.Image, resizable: false);
+        bar.SetHeight(28);
+        bar.SetButtonWidth(30);
+        if (anchor is not null && PresentationSource.FromVisual(anchor) is not null)
+        {
+            // first time: just under the button that opened it
+            var at = anchor.PointToScreen(new Point(0, anchor.RenderSize.Height + 4));
+            var scale = PresentationSource.FromVisual(anchor)!.CompositionTarget.TransformToDevice.M11;
+            w.Left = at.X / scale;
+            w.Top = at.Y / scale;
+        }
+        pxdStandard.Chrome.RememberPlacement(w, "calculator");
+        calc.Done += w.Close;
+        w.Activated += (_, _) => calc.FocusSum();
+        return w;
     }
 }
 

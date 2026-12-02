@@ -69,7 +69,11 @@
         <!-- editor -->
         <DockPanel Grid.Column="2" Background="{DynamicResource EditorBg}">
             <Border x:Name="ToolbarBar" DockPanel.Dock="Top" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
-                <WrapPanel x:Name="Toolbar" Margin="8,6,8,6"/>
+                <!-- the text's look on one row; lists, alignment and the rest on the next -->
+                <StackPanel Margin="8,5,8,5">
+                    <WrapPanel x:Name="Toolbar"/>
+                    <WrapPanel x:Name="Toolbar2" Margin="0,4,0,0"/>
+                </StackPanel>
             </Border>
             <Border x:Name="StatusBar" DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Background="{DynamicResource Panel}">
                 <DockPanel Margin="14,4,14,5">

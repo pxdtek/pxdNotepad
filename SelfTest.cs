@@ -1414,6 +1414,22 @@ public static class SelfTest
             Ok(got == want, $"calculator: {(sum.Length == 0 ? "(nothing)" : sum)} = {got ?? "no answer"}");
         }
         var view = win.View;
+        var bar1 = (WrapPanel)view.FindName("Toolbar");
+        var bar2 = (WrapPanel)view.FindName("Toolbar2");
+        Ok(bar2.Children.Contains(view.CalcButton) && bar1.Children.OfType<ComboBox>().Count() == 2 && bar2.Children.OfType<ComboBox>().Count() == 0 && bar1.Children.Count < 14 && bar2.Children.Count < 15,
+            "the toolbar: font, size and the text's look on one row, the rest (calculator too) on the next");
+        // its window: a slim bar to drag it by, and it opens where it was left
+        File.WriteAllText(Path.Combine(AppPaths.DataDir, "windows.json"), "{\"calculator\":{\"X\":40,\"Y\":50,\"Width\":270,\"Height\":420,\"Maximized\":false}}");
+        var cwin = Calculator.MakeWindow(null, null, "2+2", null);
+        Ok(cwin.Left == 40 && cwin.Top == 50 && cwin.ResizeMode != ResizeMode.CanResize && cwin.Title == "Calculator", $"the calculator's window opens where it was left ({cwin.Left}, {cwin.Top})");
+        var cframe = (FrameworkElement)cwin.Content;
+        cwin.Content = null;
+        var chost = new Border { Child = cframe };
+        chost.SetResourceReference(Border.BackgroundProperty, "WindowBg");
+        using (Host(chost, 272, 452)) { Pump(150); Shot(chost, Path.Combine(outDir, "calculator-window.png")); }
+        chost.Child = null;
+        cwin.Close();
+        File.Delete(Path.Combine(AppPaths.DataDir, "windows.json"));
         var calc = new Calculator { Insert = view.InsertAnswer, Sum = "12*3" };
         calc.Keep();
         Ok(calc.Sum == "36", "Enter (or =) keeps the answer to carry on from");

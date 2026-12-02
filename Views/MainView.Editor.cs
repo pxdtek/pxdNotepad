@@ -437,11 +437,13 @@ public partial class MainView
             MarkDirty();
         });
 
-        Toolbar.Children.Add(_font);
-        Toolbar.Children.Add(_size);
-        Toolbar.Children.Add(Sep());
-        foreach (var b in new UIElement[] { _bold, _italic, _underline, _strike, color, highlight, Sep(), _bullets, _numbers, _checks, Sep(), _left, _center, _right, Sep(), image, _lines, _dailyButton, clear })
+        CalcButton = ToolButton("Calculator (Ctrl+Shift+C): select a sum in the note first to work it out", "M3.5,1.5 L12.5,1.5 L12.5,14.5 L3.5,14.5 Z M5.6,3.8 L10.4,3.8 L10.4,6.1 L5.6,6.1 Z M5.7,8.7 L5.8,8.7 M8,8.7 L8.1,8.7 M10.3,8.7 L10.4,8.7 M5.7,11.7 L5.8,11.7 M8,11.7 L8.1,11.7 M10.3,11.7 L10.4,11.7", () => OpenCalculator());
+
+        // the text's look on the first row, everything else on the second
+        foreach (var b in new UIElement[] { _font, _size, Sep(), _bold, _italic, _underline, _strike, color, highlight, Sep(), clear })
             Toolbar.Children.Add(b);
+        foreach (var b in new UIElement[] { _bullets, _numbers, _checks, Sep(), _left, _center, _right, Sep(), image, _lines, _dailyButton, Sep(), CalcButton })
+            Toolbar2.Children.Add(b);
     }
 
     private static DataTemplate FontItemTemplate()

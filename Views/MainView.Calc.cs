@@ -1,3 +1,6 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 
 namespace pxdNotepad.Views;
@@ -5,8 +8,34 @@ namespace pxdNotepad.Views;
 /// <summary>The calculator's way into the note.</summary>
 public partial class MainView
 {
-    /// <summary>Ctrl+Shift+C: the window opens the calculator.</summary>
-    public event Action? CalculatorRequested;
+    internal Button CalcButton { get; private set; } = null!;
+    private Window? _calcWindow;
+
+    /// <summary>The calculator's window (one at a time: opening it again brings it up, with a newly selected sum in it).</summary>
+    public Calculator OpenCalculator()
+    {
+        var sum = SelectedSum();
+        if (_calcWindow is { IsVisible: true } open)
+        {
+            var c = (Calculator)open.Tag;
+            if (sum.Length > 0) c.Sum = sum;
+            open.Activate();
+            return c;
+        }
+        UIElement at = CalcButton.IsVisible ? CalcButton : TitleBox;
+        _calcWindow = Calculator.MakeWindow(Owner, at, sum, InsertAnswer);
+        _calcWindow.Tag = FindCalc(_calcWindow);
+        _calcWindow.Show();
+        return (Calculator)_calcWindow.Tag;
+    }
+
+    private static Calculator FindCalc(DependencyObject d)
+    {
+        if (d is Calculator c) return c;
+        foreach (var child in LogicalTreeHelper.GetChildren(d).OfType<DependencyObject>())
+            if (FindCalc(child) is { } found) return found;
+        return null!;
+    }
 
     /// <summary>A sum selected in the note ("12 x 3", or "12 x 3 =") to start the calculator with; otherwise "".</summary>
     public string SelectedSum()
