@@ -93,8 +93,20 @@ Windows clipboard); `/ ?` search (with .NET patterns, plus Vim's `< > ( )`); Ctr
 and `:w :q :wq :x :q! :e :saveas :s :%s :g :v :d :y :m :t :j :sort :norm :noh :set nu rnu ic et ts sw ff`, with ranges
 (`%  .  $  N,M  '<,'>  +N  /pat/`). Encoding, byte-order mark and line endings are kept as the file had them.
 
-Not there (yet): macros, marks, split windows, plugins and a vimrc, syntax colours, wrapping long lines (they scroll
-sideways), and the Microsoft Store version doesn't include pxd.
+What most Neovim set-ups add, built in and on from the start: line numbers, the cursor line, syntax colours (C#, C/C++,
+Java/Kotlin, JavaScript/TypeScript, Go, Rust, Swift, Python, Ruby, Lua, PowerShell, shell, batch, SQL, CSS, JSON, YAML,
+INI/TOML, Markdown, XML/HTML, diffs), indent guides, the matching bracket, search count (`[3/12]`), trailing spaces, a
+flash on yank, a lualine-style status line (mode, git branch, file, type, encoding, line ends, line:column), git change
+marks beside the lines (as gitsigns), `scrolloff=5`, `ignorecase smartcase`, bracket and quote pairs as you type
+(nvim-autopairs), `gcc` / `gc{motion}` to comment lines (vim-commentary), `ys{motion})` `yss"` `ds(` `cs"'` and visual
+`S` (vim-surround), tabs or spaces worked out from the file (vim-sleuth), the cursor back where you left it in each file,
+`pxd .` or `:Ex` to list a folder (Enter opens, `-` goes up), and Tab to complete file names after `:e`.
+
+Your own settings go in `~/.pxdrc`, one `:` command a line, for example `set rnu`, `set cc=100`, `set noautopairs`,
+`syntax off`. `pxd --clean` starts without them and without the extras, as plain Vim.
+
+Not there (yet): macros, marks, split windows, mouse, plugins, wrapping long lines (they scroll sideways), and the
+Microsoft Store version doesn't include pxd.
 
 ## Updates
 

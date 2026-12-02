@@ -45,6 +45,22 @@ public sealed partial class Vim
                 Leave();
                 ApplyOp("c", reg, r1, c1, r2, c2, lines, k);
                 return Need.Done;
+            case "S" when Surround_:
+                {
+                    if (k.Count <= i + 1) return Need.More;
+                    if (SurroundPair(k[i + 1]) is not { } pair) { Leave(); return Need.Done; }
+                    Leave();
+                    Remember(); StartRecording(k);
+                    AddSurround(r1, c1, r2, Math.Min(c2, Math.Max(0, Lines[r2].Length - 1)), lines, pair);
+                    Done();
+                    return Need.Done;
+                }
+            case "g" when k.Count > i + 1 && k[i + 1] == "c":
+                Leave();
+                Remember(); StartRecording(k);
+                ToggleComment(r1, r2);
+                Done();
+                return Need.Done;
             case "C": case "S": case "R":
                 Leave();
                 ApplyOp("c", reg, r1, 0, r2, Lines[r2].Length, true, k);
@@ -159,6 +175,9 @@ public sealed partial class Vim
                 if (CommandLine.Length == 0) { Mode = Mode.Normal; return; }
                 CommandLine = CommandLine[..^1];
                 return;
+            case "<Tab>": case "<S-Tab>":
+                if (CommandKind == ':') CompleteCommandLine(key == "<S-Tab>");
+                return;
             case "<C-u>": CommandLine = ""; return;
             case "<C-w>":
                 var t = CommandLine.TrimEnd();
@@ -243,6 +262,21 @@ public sealed partial class Vim
                 }
                 if (Dirty && !bang) { Error("E37: No write since last change (add ! to override)"); return; }
                 Open(arg);
+                return;
+            case "Ex": case "Explore": case "Sex": case "Vex":
+                if (Dirty && !bang) { Error("E37: No write since last change (add ! to override)"); return; }
+                {
+                    var from = IsFolder ? null : Path;
+                    Open(arg.Length > 0 ? arg : Path is null ? Environment.CurrentDirectory : IsFolder ? Path : System.IO.Path.GetDirectoryName(Path)!);
+                    if (from is not null && Lines.IndexOf(System.IO.Path.GetFileName(from)) is var at and >= 0) Row = at;
+                }
+                return;
+            case "syntax": case "syn":
+                Syntax_ = arg is not ("off" or "clear");
+                return;
+            case "cd":
+                try { Environment.CurrentDirectory = arg.Length == 0 ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) : System.IO.Path.GetFullPath(arg); Say(Environment.CurrentDirectory); }
+                catch (Exception e) { Error("E344: " + e.Message); }
                 return;
             case "sav": case "saveas":
                 if (arg.Length == 0) { Error("E471: Argument required"); return; }
@@ -549,7 +583,8 @@ public sealed partial class Vim
 
     private void Set(string arg)
     {
-        if (arg.Length == 0) { Say($"  number={(Number ? "on" : "off")}  ignorecase={(IgnoreCase ? "on" : "off")}  tabstop={TabStop}  shiftwidth={ShiftWidth}  expandtab={(ExpandTab ? "on" : "off")}"); return; }
+        string On(bool b) => b ? "" : "no";
+        if (arg.Length == 0) { Say($"  {On(Number)}number  {On(RelativeNumber)}relativenumber  {On(CursorLine)}cursorline  {On(Syntax_)}syntax  {On(AutoPairs)}autopairs  {On(IndentGuides)}indentguides  {On(IgnoreCase)}ignorecase  {On(SmartCase)}smartcase  {On(ExpandTab)}expandtab  tabstop={TabStop}  shiftwidth={ShiftWidth}  scrolloff={ScrollOff}  colorcolumn={ColorColumn}  filetype={FileType}"); return; }
         foreach (var raw in arg.Split(' ', StringSplitOptions.RemoveEmptyEntries))
         {
             var opt = raw;
@@ -573,7 +608,18 @@ public sealed partial class Vim
                     if (value is "unix" or "dos" && _file is not null) { _file = new pxdNotepad.Data.TextFile { Path = _file.Path, Text = "", Encoding = _file.Encoding, Bom = _file.Bom, NewLine = value == "unix" ? "\n" : "\r\n", EndsWithNewLine = _file.EndsWithNewLine }; Dirty = true; }
                     else Say($"fileformat={(_file?.NewLine == "\n" ? "unix" : "dos")}");
                     break;
-                case "wrap": case "list": case "ai": case "autoindent": case "ruler": case "showmode": case "syntax": break;   // accepted, nothing to do
+                case "cul": case "cursorline": CursorLine = Flag(CursorLine); break;
+                case "syntax": case "syn": Syntax_ = Flag(Syntax_); break;
+                case "ap": case "autopairs": AutoPairs = Flag(AutoPairs); break;
+                case "ig": case "indentguides": IndentGuides = Flag(IndentGuides); break;
+                case "list": ShowTrailing = Flag(ShowTrailing); break;
+                case "mps": case "matchparen": MatchParen = Flag(MatchParen); break;
+                case "yankflash": HighlightYank = Flag(HighlightYank); break;
+                case "sleuth": Sleuth_ = Flag(Sleuth_); if (Sleuth_) Sleuth(); break;
+                case "surround": Surround_ = Flag(Surround_); break;
+                case "so": case "scrolloff" when int.TryParse(value, out var so) && so is >= 0 and <= 999: ScrollOff = int.Parse(value!); break;
+                case "cc": case "colorcolumn": ColorColumn = int.TryParse(value?.TrimStart('+'), out var cc) && cc is > 0 and <= 999 ? cc : 0; break;
+                case "wrap": case "ai": case "autoindent": case "ruler": case "showmode": case "termguicolors": case "mouse": case "si": case "smartindent": case "undofile": case "signcolumn": case "scl": break;   // accepted, nothing to do
                 default: Error($"E518: Unknown option: {raw}"); return;
             }
         }
@@ -584,7 +630,9 @@ public sealed partial class Vim
         "pxd: a Vim-style editor. Esc for normal mode, i to type, :w to save, :q to quit (:q! without saving, :wq both).",
         "Move: h j k l  w b e  0 ^ $  gg G  {count}G  f t ; ,  % { }  H M L  Ctrl+D/U/F/B  /text ?text n N * #",
         "Change: x dd dw d$ D cw cc C s S r R J ~ >> <<  p P  yy yw Y  u Ctrl+R .  iw aw i\" i( ip …  v V for visual",
-        "Commands: :w [file] :e file :s/a/b/g :%s/a/b/g :g/pat/d :sort :m :t :d :noh :set nu ic et ts=4 sw=4",
+        "Commands: :w [file] :e file (Tab completes) :s/a/b/g :%s/a/b/g :g/pat/d :sort :m :t :d :noh :set nu rnu cul ic et ts=4 sw=4 cc=80",
+        "Extras: gcc gc{motion} comment  ys{motion}) yss\" ds( cs\"' surround  pairs ( [ { \" typed together  :Ex or pxd . lists a folder",
+        "Your settings: ~/.pxdrc, one : command a line (set rnu, set cc=100, set noautopairs …)",
     ];
 
     private void Help() => Say(string.Join("   ", HelpLines));

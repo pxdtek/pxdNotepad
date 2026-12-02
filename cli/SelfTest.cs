@@ -12,12 +12,13 @@ public static class SelfTest
     }
 
     /// <summary>Text (lines with \n, the cursor at the |), keys, and what should come out (the cursor at the |).</summary>
-    private static Vim T(string start, string keys, string want, string? note = null)
+    private static Vim T(string start, string keys, string want, string? note = null, Action<Vim>? setup = null)
     {
         var v = new Vim { Height = 20, Width = 80 };
         var at = start.IndexOf('|');
         var text = start.Replace("|", "");
         v.Lines = [.. text.Split('\n')];
+        setup?.Invoke(v);
         if (at >= 0)
         {
             var before = start[..at];
@@ -215,12 +216,143 @@ public static class SelfTest
         T("|a\nb\nc", "Vj:s/$/!/<CR>", "a!\n|b!\nc");
         T("|x", ":nonsense<CR>", "|x");
 
+        // the extras: gc (commentary), ys/cs/ds (surround), pairs, sleuth, the folder listing, git marks, colours
+        void Cs(Vim v) { v.Lang = Syntax.For("a.cs"); }
+        void Py(Vim v) { v.Lang = Syntax.For("a.py"); }
+        void Pairs(Vim v) { v.AutoPairs = true; v.Lang = Syntax.For("a.cs"); }
+        T("|int a;\nint b;", "gcc", "|// int a;\nint b;", setup: Cs);
+        T("|int a;\nint b;", "gcj", "|// int a;\n// int b;", setup: Cs);
+        T("|// int a;\n// int b;", "gcj", "|int a;\nint b;", "gc again takes them out", setup: Cs);
+        T("  |if (x)\n    y();", "gcj", "  |// if (x)\n  //   y();", "commented at the least indent", setup: Cs);
+        T("|x = 1\ny = 2", "Vjgc", "|# x = 1\n# y = 2", "visual gc", setup: Py);
+        T("|a\nb\nc", "2gcc", "|# a\n# b\nc", "a count of lines", setup: Py);
+        T("|a", "gcc.", "|a", ". repeats it (and so takes it out again)", setup: Py);
+        T("<p>|x</p>", "gcc", "|<!-- <p>x</p> -->", setup: v => v.Lang = Syntax.For("a.html"));
+        T("<!-- <p>|x</p> -->", "gcc", "|<p>x</p>", setup: v => v.Lang = Syntax.For("a.html"));
+        T("say |hello now", "ysiw\"", "say |\"hello\" now");
+        T("say |hello now", "ysiw)", "say |(hello) now");
+        T("say |hello now", "ysiw(", "say |( hello ) now", "an opening bracket puts spaces in");
+        T("say |hello now", "ysw]", "say |[hello] now", "ysw leaves the space out");
+        T("  |a b", "yss}", "  |{a b}");
+        T("say \"hel|lo\" now", "ds\"", "say |hello now");
+        T("f(|a, b)", "ds(", "f|a, b");
+        T("f( |a )", "ds(", "f|a", "ds( takes the spaces inside too");
+        T("say \"hel|lo\" now", "cs\"'", "say |'hello' now");
+        T("x = [|1, 2]", "cs])", "x = |(1, 2)");
+        T("say \"|\" now", "ds\"", "say | now", "an empty pair");
+        T("a |b c", "vlS*", "a |*b * c".Replace("*b * c", "*b *c"), "visual S", setup: v => v.Surround_ = true);
+        T("|ab c", "veS)", "|(ab) c", setup: v => v.Surround_ = true);
+        T("|x", "A(<Esc>", "x|()", "( brings its )", setup: Pairs);
+        T("|x", "A(a)<Esc>", "x(a|)", ") over the ) just moves on", setup: Pairs);
+        T("|x", "a = \"hi\";<Esc>", "x = \"hi\"|;", "quotes pair and step over", setup: Pairs);
+        T("|x", "A(<BS><Esc>", "|x", "BS between ( and ) takes both", setup: Pairs);
+        T("|if (a)", "A {<CR>b;<Esc>", "if (a) {\n    b|;\n}", "Enter between { } opens a block", setup: v => { Pairs(v); v.ExpandTab = true; v.ShiftWidth = 4; });
+        T("|x", "Aword(<Esc>", "xword|()", setup: Pairs);
+        T("|abc", "i(<Esc>", "|(abc", "no ) before a word", setup: Pairs);
+        T("|it", "A's<Esc>", "it'|s", "an apostrophe after a letter", setup: Pairs);
+        T("|x", "A(<Esc>", "x|(", "off: just the (");
+        {
+            var v = new Vim();
+            v.Lines = ["class A", "{", "  void B()", "  {", "    C();", "  }", "}"];
+            v.Sleuth();
+            Ok(v.ExpandTab && v.ShiftWidth == 2, $"sleuth: 2 spaces ({v.ExpandTab} {v.ShiftWidth})");
+            v.Lines = ["a", "\tb", "\t\tc"];
+            v.Sleuth();
+            Ok(!v.ExpandTab && v.ShiftWidth == 4, $"sleuth: tabs ({v.ExpandTab} {v.ShiftWidth})");
+            v.Lines = ["a:", "    b", "        c", "    d"];
+            v.Sleuth();
+            Ok(v.ExpandTab && v.ShiftWidth == 4, $"sleuth: 4 spaces ({v.ShiftWidth})");
+        }
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "pxd-selftest-" + Environment.ProcessId);
+            Directory.CreateDirectory(Path.Combine(dir, "sub"));
+            File.WriteAllText(Path.Combine(dir, "b.txt"), "hello");
+            try
+            {
+                var v = new Vim();
+                v.Open(dir);
+                Ok(v.IsFolder && v.Lines.SequenceEqual(["../", "sub/", "b.txt"]) && v.Row == 1, $"a folder lists its folders, then files ({string.Join(",", v.Lines)})");
+                v.FeedAll("dd");
+                Ok(v.Lines.Count == 3 && v.MessageIsError, "a listing can't be changed");
+                v.FeedAll("j<CR>");
+                Ok(!v.IsFolder && v.Text == "hello" && v.Path!.EndsWith("b.txt"), "Enter opens the file");
+                v.FeedAll(":Ex<CR>");
+                Ok(v.IsFolder && v.Lines[v.Row] == "b.txt", ":Ex lists its folder, on the file");
+                v.FeedAll("k<CR>");
+                Ok(v.IsFolder && v.Path!.EndsWith("sub") && v.Lines.SequenceEqual(["../"]), "Enter goes into a folder");
+                v.FeedAll("-");
+                Ok(v.IsFolder && v.Lines[v.Row] == "sub/", "- goes up, onto the folder it came from");
+                v.FeedAll(":e " + Path.Combine(dir, "sub", "new.txt") + "<CR>ihi<Esc>:w<CR>");
+                Ok(File.ReadAllText(Path.Combine(dir, "sub", "new.txt")).StartsWith("hi"), "and a new file from there is saved");
+                v.FeedAll(":e " + dir + "\\b<Tab>");
+                Ok(v.CommandLine.EndsWith("b.txt"), $"Tab completes a file name ({v.CommandLine})");
+                v.FeedAll("<Esc>:set curs<Tab>");
+                Ok(v.CommandLine == "set cursorline", $"and an option ({v.CommandLine})");
+                v.FeedAll("<Esc>");
+            }
+            finally { Directory.Delete(dir, true); }
+        }
+        {
+            var signs = Git.Signs(["a", "b", "c", "d"], ["a", "B", "c", "d", "e"]);
+            Ok(signs.Count == 2 && signs[1] == '~' && signs[4] == '+', $"git marks: changed and added ({string.Join(",", signs)})");
+            signs = Git.Signs(["a", "b", "c"], ["a", "c"]);
+            Ok(signs.Count == 1 && signs[0] == '_', $"git marks: taken out below ({string.Join(",", signs)})");
+            signs = Git.Signs(["a", "b"], ["b"]);
+            Ok(signs.Count == 1 && signs[0] == '‾', $"git marks: taken out at the top ({string.Join(",", signs)})");
+            Ok(Git.Signs(["a"], ["a"]).Count == 0, "git marks: none when nothing changed");
+        }
+        {
+            var st = 0;
+            var t = Syntax.Line(Syntax.For("a.cs"), "public int X = 5; // hi", ref st);
+            Ok(t[0] == Tok.Keyword && t[7] == Tok.Type && t[15] == Tok.Number && t[18] == Tok.Comment, "colours: C# keyword, type, number, comment");
+            t = Syntax.Line(Syntax.For("a.cs"), "/* open", ref st);
+            Ok(st != 0 && t.All(x => x == Tok.Comment), "colours: a comment left open");
+            t = Syntax.Line(Syntax.For("a.cs"), "still */ var s = \"x\";", ref st);
+            Ok(st == 0 && t[0] == Tok.Comment && t[9] == Tok.Keyword && t[17] == Tok.String, "colours: … and closed on the next line");
+            st = 0;
+            t = Syntax.Line(Syntax.For("a.ps1"), "Get-Item $path -Force # x", ref st);
+            Ok(t[0] == Tok.Function && t[9] == Tok.Variable && t[22] == Tok.Comment, "colours: PowerShell");
+            st = 0;
+            t = Syntax.Line(Syntax.For("a.json"), "  \"name\": true,", ref st);
+            Ok(t[2] == Tok.Attr && t[10] == Tok.Constant, "colours: JSON");
+            st = 0;
+            t = Syntax.Line(Syntax.For("a.md"), "# Title", ref st);
+            Ok(t.All(x => x == Tok.Heading), "colours: Markdown heading");
+            st = 0;
+            t = Syntax.Line(Syntax.For("a.py"), "def f(x): return \"\"\"doc", ref st);
+            Ok(t[0] == Tok.Keyword && t[4] == Tok.Function && st != 0, "colours: Python, a long string left open");
+        }
+        {
+            var v = new Vim { Height = 8, Width = 60 };
+            v.Lines = ["if (a) {", "    b();", "}", "x   "];
+            v.Lang = Syntax.For("a.cs");
+            v.Modern();
+            var colored = Screen.Render(v, 60, 10, color: true);
+            Ok(colored.Contains("│") && colored.Contains("48;2;41;46;66") && colored.Contains("38;2;187;154;247"), "the screen in colour: indent guide, cursor line, a keyword");
+            v.FeedAll("$");
+            Ok(Screen.Render(v, 60, 10, color: true).Contains("1;38;2;255;158;100;48;2;59;66;97"), "the bracket under the cursor and its partner stand out");
+            v.FeedAll("yy");
+            Ok(Screen.Render(v, 60, 10, color: true).Contains("48;2;224;175;104"), "a yank flashes");
+            v.FeedAll("/b<CR>");
+            Ok(Screen.Render(v, 60, 10, color: false).Contains("[1/1]"), "the search count in the status line");
+            v.Signs = new() { [1] = '~' };
+            Ok(v.Gutter() == 6 && Screen.Render(v, 60, 10, color: true).Contains("▎"), "the git column");
+            var plain = Screen.Render(v, 60, 10, color: false).Split('\n');
+            Ok(plain[8].Contains("csharp") == false && plain[8].Contains("cs") && plain[8].Contains("utf-8") && plain[8].Contains("dos"), $"file type, encoding, line ends ({plain[8]})");
+            v.FeedAll(":set so=3<CR>");
+            v.Lines = [.. Enumerable.Range(1, 100).Select(i => "l" + i)];
+            v.Height = 8;
+            v.FeedAll("gg");
+            v.FeedAll("5j");
+            Ok(v.Top == 1, $"scrolloff keeps lines below the cursor ({v.Top})");
+        }
+
         // the screen
         {
             var v = new Vim { Height = 3, Width = 40 };
             v.Lines = ["one", "two"];
             var s = Screen.Render(v, 40, 5, color: false).Split('\n');
-            Ok(s[0] == "one" && s[1] == "two" && s[2] == "~" && s[3].StartsWith(" NORMAL  [No Name]") && s[3].Contains("1,1"), $"the screen: text, ~ past the end, status line ({string.Join(" / ", s)})");
+            Ok(s[0] == "one" && s[1] == "two" && s[2] == "~" && s[3].StartsWith(" NORMAL  [No Name]") && s[3].Contains("1:1"), $"the screen: text, ~ past the end, status line ({string.Join(" / ", s)})");
             v.FeedAll(":set nu<CR>");
             s = Screen.Render(v, 40, 5, color: false).Split('\n');
             Ok(s[0] == "  1 one", $"line numbers ({s[0]})");

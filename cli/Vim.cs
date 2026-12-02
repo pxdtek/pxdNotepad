@@ -45,15 +45,23 @@ public sealed partial class Vim
 
     public void Open(string? path)
     {
+        if (path is not null) path = System.IO.Path.GetFullPath(Environment.ExpandEnvironmentVariables(path.StartsWith('~') ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) + path[1..] : path));
         Path = path;
         _file = null;
         Lines = [""];
         Row = Col = Top = Left = 0;
         Dirty = false;
+        IsFolder = false;
         _undo.Clear();
         _redo.Clear();
+        try { OpenFile(path); }
+        finally { FileOpened(); }
+    }
+
+    private void OpenFile(string? path)
+    {
         if (path is null) return;
-        if (Directory.Exists(path)) { Error($"\"{path}\" is a folder"); return; }
+        if (Directory.Exists(path)) { OpenFolder(path); return; }
         if (!File.Exists(path)) { Say($"\"{Show(path)}\" [New]"); return; }
         try
         {
@@ -73,6 +81,8 @@ public sealed partial class Vim
     {
         var target = path ?? Path;
         if (target is null) { Error("E32: No file name"); return false; }
+        if (IsFolder && path is null) { Error("A folder's listing can't be saved"); return false; }
+        target = System.IO.Path.GetFullPath(target);
         if (_file is { ReadOnly: true } && target == Path && !force) { Error("E45: 'readonly' option is set (add ! to override)"); return false; }
         try
         {
@@ -87,8 +97,9 @@ public sealed partial class Vim
             if (file.ReadOnly && force) File.SetAttributes(target, File.GetAttributes(target) & ~FileAttributes.ReadOnly);
             var isNew = !File.Exists(target);
             file.Save(string.Join('\n', Lines));
-            if (target == Path || Path is null)
+            if (target == Path || Path is null || IsFolder)
             {
+                if (Path != target) { Path = target; IsFolder = false; Lang = Syntax.For(Path); Branch = Git.Branch(Path); Signs = null; }
                 Path = target;
                 _file = TextFile.Read(target);
                 Dirty = false;
@@ -188,6 +199,7 @@ public sealed partial class Vim
 
     public void Feed(string key)
     {
+        if (FolderKey(key)) { Clamp(); return; }
         if (!_replaying && _recording is not null) _recording.Add(key);
         switch (Mode)
         {
@@ -246,7 +258,7 @@ public sealed partial class Vim
 
         // operators: d c y > < g~ gu gU
         string? op = c switch { "d" or "c" or "y" or ">" or "<" => c, _ => null };
-        if (c == "g" && i + 1 < k.Count && k[i + 1] is "~" or "u" or "U") { op = "g" + k[i + 1]; i++; }
+        if (c == "g" && i + 1 < k.Count && k[i + 1] is "~" or "u" or "U" or "c") { op = "g" + k[i + 1]; i++; }
         else if (c == "g" && i + 1 >= k.Count) return Need.More;
         if (op is not null)
         {
@@ -254,12 +266,14 @@ public sealed partial class Vim
             if (j >= k.Count) return Need.More;
             var count2 = ReadCount(k, ref j, out more);
             if (more || j >= k.Count) return Need.More;
+            // vim-surround: ds( cs"' ys{motion}) yss)
+            if (k[j] == "s" && op is "d" or "c" or "y") return Surround(op, k, j, Math.Max(1, count) * Math.Max(1, count2));
             var total = Math.Max(1, count) * Math.Max(1, count2);
             // doubled: dd, cc, yy, >>, <<, g~~, guu, gUU
             if (k[j] == op[^1..] || (op.Length == 2 && k[j] == op[1..]))
             {
                 var last = Math.Min(Lines.Count - 1, Row + total - 1);
-                if (op is "c" or "d" or "y" or ">" or "<" or "g~" or "gu" or "gU") ApplyOp(op, reg, Row, 0, last, Lines[last].Length, true, k);
+                if (op is "c" or "d" or "y" or ">" or "<" or "g~" or "gu" or "gU" or "gc") ApplyOp(op, reg, Row, 0, last, Lines[last].Length, true, k);
                 return Need.Done;
             }
             var m = Motion(k, ref j, total, op);
@@ -460,15 +474,18 @@ public sealed partial class Vim
         if (Mode == Mode.Visual) max = Math.Max(0, len - 1);
         Col = Math.Clamp(Col, 0, Math.Max(0, max));
         if (Mode is Mode.Insert or Mode.Replace) Col = Math.Clamp(Col, 0, len);
+        var so = Math.Min(ScrollOff, (Height - 1) / 2);
+        if (Row < Top + so) Top = Math.Max(0, Row - so);
+        if (Row >= Top + Height - so) Top = Math.Max(Row - Height + 1, Math.Min(Row - Height + 1 + so, Lines.Count - Height));
         if (Row < Top) Top = Row;
-        if (Row >= Top + Height) Top = Row - Height + 1;
         var screenCol = ScreenCol(Row, Col);
         var room = Math.Max(1, Width - Gutter());
         if (screenCol < Left) Left = screenCol;
         if (screenCol >= Left + room) Left = screenCol - room + 1;
     }
 
-    public int Gutter() => Number || RelativeNumber ? Math.Max(3, Lines.Count.ToString().Length) + 1 : 0;
+    public int Gutter() => NumberWidth() + (Signs is not null ? 2 : 0);
+    public int NumberWidth() => Number || RelativeNumber ? Math.Max(3, Lines.Count.ToString().Length) + 1 : 0;
 
     /// <summary>Where a character is on the screen line (tabs take up to the next tab stop).</summary>
     public int ScreenCol(int row, int col)
@@ -577,8 +594,13 @@ public sealed partial class Vim
         if (op != "y") { Remember(); StartRecording(k); }
         switch (op)
         {
+            case "gc":
+                ToggleComment(r1, r2);
+                Done();
+                return;
             case "y":
                 Keep(reg, Get(r1, c1, r2, c2, lines), lines, true);
+                if (HighlightYank) { Flash = (r1, c1, r2, c2, lines); FlashUntil = Environment.TickCount64 + 180; }
                 Row = r1;
                 Col = lines ? Col : c1;
                 var count = lines ? r2 - r1 + 1 : 0;
@@ -662,6 +684,7 @@ public sealed partial class Vim
     private void InsertKey(string key)
     {
         if (_typed is not null && key is not ("<Esc>" or "<C-c>" or "<C-[>")) _typed.Add(key);
+        if (PairKey(key)) return;
         var line = Lines[Row];
         switch (key)
         {
