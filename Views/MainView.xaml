@@ -62,11 +62,10 @@
             </TreeView>
         </DockPanel>
         <!-- the list's right edge: drag to resize (a 10 px grab strip over a 1 px line), double-click for the usual width -->
-        <Grid x:Name="Splitter" Grid.Column="1" Panel.ZIndex="10">
-            <Border x:Name="SplitLine" Width="1" Background="{DynamicResource Line}" IsHitTestVisible="False"/>
-            <GridSplitter x:Name="SideSplitter" Width="10" Margin="-5,0" HorizontalAlignment="Center" Background="Transparent" ResizeBehavior="PreviousAndNext" Cursor="SizeWE"
-                          ToolTip="Drag to resize the list · double-click for the usual width" ToolTipService.InitialShowDelay="900"/>
-        </Grid>
+        <!-- (both sit straight in this grid: a GridSplitter resizes the columns of the grid that holds it, so inside a grid of its own it did nothing) -->
+        <Border x:Name="SplitLine" Grid.Column="1" Panel.ZIndex="10" Width="1" Background="{DynamicResource Line}" IsHitTestVisible="False"/>
+        <GridSplitter x:Name="SideSplitter" Grid.Column="1" Panel.ZIndex="11" Width="10" Margin="-5,0" HorizontalAlignment="Center" Background="Transparent" ResizeBehavior="PreviousAndNext" Cursor="SizeWE"
+                      ToolTip="Drag to resize the list · double-click for the usual width" ToolTipService.InitialShowDelay="900"/>
 
         <!-- editor -->
         <DockPanel Grid.Column="2" Background="{DynamicResource EditorBg}">

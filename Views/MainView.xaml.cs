@@ -202,7 +202,7 @@ public partial class MainView : UserControl
     {
         var side = _settings.SidebarOpen && !_settings.Focus;
         Sidebar.Visibility = side ? Visibility.Visible : Visibility.Collapsed;
-        Splitter.Visibility = Sidebar.Visibility;
+        SplitLine.Visibility = SideSplitter.Visibility = Sidebar.Visibility;
         SideCol.MinWidth = side ? 170 : 0;
         SideCol.Width = side ? new GridLength(Math.Clamp(_settings.SideWidth, 170, MaxSide)) : new GridLength(0);
         var chrome = _settings.Focus ? Visibility.Collapsed : Visibility.Visible;

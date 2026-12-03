@@ -887,6 +887,17 @@ public static class SelfTest
                 split.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = Control.MouseDoubleClickEvent });
                 Pump(50);
                 Ok(Math.Abs(sideCol.ActualWidth - 260) < 1, $"double-clicking the edge gives the usual width back ({sideCol.ActualWidth:0})");
+                // what the mouse finds on the line, and an actual drag (the Thumb events a mouse drag makes)
+                var onLine = new Point(sideCol.ActualWidth, 300);
+                var hit = view.InputHitTest(onLine) as DependencyObject;
+                var chain = new List<string>();
+                for (var d = hit; d is not null && chain.Count < 6; d = VisualTreeHelper.GetParent(d)) chain.Add(d.GetType().Name + ((d as FrameworkElement)?.Name is { Length: > 0 } nm ? "#" + nm : ""));
+                Ok(hit == split || (hit is not null && split.IsAncestorOf(hit)), $"the mouse on the line finds the grab strip ({string.Join(" < ", chain)})");
+                split.RaiseEvent(new System.Windows.Controls.Primitives.DragStartedEventArgs(0, 0));
+                split.RaiseEvent(new System.Windows.Controls.Primitives.DragDeltaEventArgs(120, 0));
+                split.RaiseEvent(new System.Windows.Controls.Primitives.DragCompletedEventArgs(120, 0, false));
+                Pump(50);
+                Ok(Math.Abs(sideCol.ActualWidth - 380) < 2, $"dragging the edge 120 px to the right widens the list (260 -> {sideCol.ActualWidth:0})");
                 sideCol.Width = new GridLength(270);
                 Pump(50);
             }
