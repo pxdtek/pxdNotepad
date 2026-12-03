@@ -46,7 +46,24 @@ public partial class MainView : UserControl
         _images.Changed += () => Sync?.Kick(TimeSpan.FromSeconds(4));
         _store.Changed += () => Sync?.Kick(TimeSpan.FromSeconds(4));
 
-        SideCol.Width = new GridLength(Math.Clamp(settings.SideWidth, 170, 700));
+        SideCol.Width = new GridLength(Math.Clamp(settings.SideWidth, 170, MaxSide));
+        // the list's edge: lights up under the mouse, saves its width when let go, double-click for the usual width
+        SideSplitter.MouseEnter += (_, _) => { SplitLine.Width = 3; SplitLine.Margin = new Thickness(-1, 0, -1, 0); SplitLine.SetResourceReference(Border.BackgroundProperty, "Accent"); };
+        SideSplitter.MouseLeave += (_, _) => { if (!SideSplitter.IsDragging) SplitEdgeNormal(); };
+        SideSplitter.DragCompleted += (_, _) =>
+        {
+            if (!SideSplitter.IsMouseOver) SplitEdgeNormal();
+            if (SideCol.ActualWidth > MaxSide) SideCol.Width = new GridLength(MaxSide);
+            _settings.SideWidth = SideCol.ActualWidth;
+            _settings.Save();
+        };
+        SideSplitter.MouseDoubleClick += (_, e) =>
+        {
+            SideCol.Width = new GridLength(UsualSide);
+            _settings.SideWidth = UsualSide;
+            _settings.Save();
+            e.Handled = true;
+        };
         NewNoteButton.Content = MarkupWindow.Glyph("M4,2 L9.5,2 L12.5,5 L12.5,14 L4,14 Z M8.25,7 L8.25,12 M5.75,9.5 L10.75,9.5");
         NewFolderButton.Content = MarkupWindow.Glyph("M1.5,4 L1.5,13 L14.5,13 L14.5,5.5 L7.5,5.5 L6,3.5 L1.5,3.5 Z M8,7.3 L8,11.3 M6,9.3 L10,9.3");
         TagsButton.Content = MarkupWindow.Glyph("M1.5,2.5 L1.5,7.8 L8.7,15 L15,8.7 L7.8,1.5 L2.5,1.5 Z M5,4.3 A0.8,0.8 0 1 1 4.99,4.3 Z");
@@ -150,6 +167,15 @@ public partial class MainView : UserControl
 
     public bool FocusMode => _settings.Focus;
 
+    private const double UsualSide = 260, MaxSide = 1000;
+
+    private void SplitEdgeNormal()
+    {
+        SplitLine.Width = 1;
+        SplitLine.Margin = new Thickness(0);
+        SplitLine.SetResourceReference(Border.BackgroundProperty, "Line");
+    }
+
     public void ToggleSidebar()
     {
         if (_settings.Focus) { _settings.Focus = false; _settings.SidebarOpen = true; }
@@ -178,7 +204,7 @@ public partial class MainView : UserControl
         Sidebar.Visibility = side ? Visibility.Visible : Visibility.Collapsed;
         Splitter.Visibility = Sidebar.Visibility;
         SideCol.MinWidth = side ? 170 : 0;
-        SideCol.Width = side ? new GridLength(Math.Clamp(_settings.SideWidth, 170, 700)) : new GridLength(0);
+        SideCol.Width = side ? new GridLength(Math.Clamp(_settings.SideWidth, 170, MaxSide)) : new GridLength(0);
         var chrome = _settings.Focus ? Visibility.Collapsed : Visibility.Visible;
         ToolbarBar.Visibility = _file is not null ? Visibility.Collapsed : chrome;
         StatusBar.Visibility = chrome;

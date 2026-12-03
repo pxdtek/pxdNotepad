@@ -875,6 +875,21 @@ public static class SelfTest
             ((ColumnDefinition)view.FindName("SideCol")).Width = new GridLength(270);
             Pump(100);
             Shot(border, Path.Combine(outDir, "sections-wide.png"));
+            // the list's edge: a 10 px grab strip, centred on the line, and a double-click puts the usual width back
+            {
+                var split = (GridSplitter)view.FindName("SideSplitter");
+                var sideCol = (ColumnDefinition)view.FindName("SideCol");
+                var edge = sideCol.ActualWidth;
+                var left = split.TranslatePoint(new Point(), view).X;
+                Ok(split.ActualWidth == 10 && Math.Abs(left + 5 - edge) <= 1.5 && split.IsHitTestVisible, $"the list's edge has a 10 px grab strip on the line ({split.ActualWidth:0} at {left:0.0}, edge {edge:0.0})");
+                sideCol.Width = new GridLength(480);
+                Pump(50);
+                split.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = Control.MouseDoubleClickEvent });
+                Pump(50);
+                Ok(Math.Abs(sideCol.ActualWidth - 260) < 1, $"double-clicking the edge gives the usual width back ({sideCol.ActualWidth:0})");
+                sideCol.Width = new GridLength(270);
+                Pump(50);
+            }
             // a restart comes back to the section and note it was left on
             view.ShowSection(personal);
             view.OpenNote(workHit, []);
