@@ -35,6 +35,7 @@ public static class Program
 
         if (Packaged.IsPackaged && Environment.GetEnvironmentVariable("PXDNOTEPAD_DATA") is null) AppPaths.BringOver(AppPaths.Zip, AppPaths.DataDir);
         Chrome.DataDir = AppPaths.DataDir;
+        pxdFeedbackCore.Configure(AppPaths.DataDir, AppInfo.Version);
         var settings = AppSettings.Load();
         var app = new App();
         app.InitializeComponent();
