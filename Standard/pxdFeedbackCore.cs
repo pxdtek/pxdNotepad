@@ -203,7 +203,7 @@ public static class pxdFeedbackCore
         msg.Headers.Add("X-Pxd-App", "1");
         msg.Headers.UserAgent.ParseAdd($"pxdFeedback/1 ({r.App.Replace(' ', '-')}/{r.AppVersion})");
         HttpResponseMessage res;
-        try { res = await Http.SendAsync(msg, ct); }
+        try { res = await Http.SendAsync(msg, ct).ConfigureAwait(false); }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
             throw new InvalidOperationException("Couldn't reach pxd support. Check your internet connection and try again.");
@@ -211,7 +211,7 @@ public static class pxdFeedbackCore
         using (res)
         {
             Answer? a = null;
-            try { a = await res.Content.ReadFromJsonAsync(pxdFeedbackCoreJson.Default.Answer, ct); } catch { /* not JSON */ }
+            try { a = await res.Content.ReadFromJsonAsync(pxdFeedbackCoreJson.Default.Answer, ct).ConfigureAwait(false); } catch { /* not JSON */ }
             if (!res.IsSuccessStatusCode || a is null || a.Number <= 0)
                 throw new InvalidOperationException(a?.Error ?? $"pxd support didn't take it ({(int)res.StatusCode}). Try again in a little while.");
             var link = a.Link ?? "";
