@@ -41,13 +41,16 @@ jobs:
           Write-Host "::notice title=self-test::$($lines[-1])"
           if ($p.ExitCode -ne 0) { throw "The self-test failed ($($lines[-1]))." }
 
+      # The zip is built even when a self-test check fails, so a failure doesn't hold up looking at the build.
       - name: Terminal editor (pxd.exe, native)
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           .\cli\build.ps1 -Out (Resolve-Path out\pxdNotepad)
           if (-not (Test-Path out\pxdNotepad\pxd.exe)) { throw "pxd.exe was not built." }
 
       - name: Zip it the release way
+        if: ${{ !cancelled() }}
         id: zip
         shell: pwsh
         run: |
@@ -60,6 +63,7 @@ jobs:
           "name=$name" >> $env:GITHUB_OUTPUT
 
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
         with:
           name: ${{ steps.zip.outputs.name }}
           path: |
