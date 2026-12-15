@@ -61,6 +61,7 @@ each line's size, a distraction-free writing mode, dark and light themes, and en
 - **Mark-up:** double-click a picture to draw arrows and boxes on it in any colour and thickness (Shift for a square),
   blur or pixelate an area, or cut a band out (the picture closes up around it). Zoom bar, Ctrl + wheel, Fit. The
   original is kept with the note, so every edit can be changed or removed.
+- **Send feedback** (Settings → About) opens [pxd support](https://pxdtek.com/support): report a problem, ask a question or suggest an idea, and follow the ticket it opens.
 - **Dark and light** themes, switched from the title bar.
 - **Sync** (Settings → Sync): notes, folders and pictures stay the same on every PC. Everything is encrypted on the
   PC with your own sync key (AES-256-GCM) before it's sent, so the server only stores data it can't read. If the same
@@ -179,5 +180,7 @@ and SQLite. Follows the pxd App Standard: own title bar, remembered window, sing
 releases.
 
 ## Support
+
+Questions, problems and ideas: [pxdtek.com/support](https://pxdtek.com/support) (or Settings → About → Send feedback).
 
 pxd Notepad is free. If you'd like to say thanks: https://ko-fi.com/pxdtek
