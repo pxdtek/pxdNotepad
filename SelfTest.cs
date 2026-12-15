@@ -49,6 +49,7 @@ public static class SelfTest
         var wouldUse = AppPaths.DataDir;   // (before the test's own folder takes over)
         AppPaths.DataDir = data;
         pxdStandard.Chrome.DataDir = data;
+        pxdStandard.pxdFeedbackCore.Configure(data, AppInfo.Version);
         Db.Reset();
         try
         {
@@ -67,6 +68,7 @@ public static class SelfTest
             TextFiles();
             Registration();
             Handoff();
+            Feedback(outDir);
             SyncTest(outDir).GetAwaiter().GetResult();
         }
         catch (Exception e)
@@ -100,6 +102,23 @@ public static class SelfTest
         Ok(File.Exists(Path.Combine(probe, "notes.db")), "a notes file written there");
         Report.AppendLine("     (the package's AppData is really at " + Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA") ?? "", "Packages") + ")");
         Db.Reset();
+    }
+
+    // ── Send feedback (pxd App Standard rule 7) ──
+
+    private static void Feedback(string outDir)
+    {
+        var settings = new AppSettings { SyncKey = "" };
+        var w = new FeedbackWindow(null, settings) { Left = -30000, Top = -30000, ShowActivated = false, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.Manual };
+        w.Show();
+        Pump(200);
+        Shot((FrameworkElement)w.Content, Path.Combine(outDir, "feedback.png"));
+        Ok(((FrameworkElement)w.Content).ActualHeight > 300, "Send feedback window draws");
+        w.Close();
+        var d = FeedbackWindow.Diagnostics(settings);
+        Ok(d.Contains("Sync: off") && d.Contains("Theme:"), "Send feedback: diagnostics are the settings that matter, no note names or keys");
+        var (ok, detail) = pxdStandard.pxdFeedbackCore.SelfTest(FeedbackWindow.AppName, Path.Combine(AppPaths.DataDir, "feedback-test"));
+        Ok(ok, "Send feedback: " + detail);
     }
 
     // ── storage ──

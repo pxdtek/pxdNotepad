@@ -67,7 +67,9 @@ public sealed partial class SettingsWindow
             links.Children.Add(b);
             return b;
         }
-        Link("Send feedback", AppInfo.Feedback).ToolTip = "Report a problem, ask a question or suggest an idea. You get a ticket to follow: " + AppInfo.Feedback;
+        var feedback = new Button { Content = "Send feedback", Margin = new Thickness(0, 0, 8, 8), ToolTip = "Report a problem, ask a question or suggest an idea. You get a ticket to follow." };
+        feedback.Click += (_, _) => FeedbackWindow.Open(this, _s);
+        links.Children.Add(feedback);
         Link("What's new", AppInfo.Releases);
         Link("Website", AppInfo.Site);
         Link("♥ Support pxd", AppInfo.Support).ToolTip = "pxd Notepad is free. If you'd like to say thanks: " + AppInfo.Support;
