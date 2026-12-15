@@ -10,6 +10,8 @@ public static class AppInfo
     public const string Site = "https://pxdtek.com";
     public const string Releases = "https://github.com/pxdtek/pxdNotepad/releases";
     public const string Support = "https://ko-fi.com/pxdtek";
+    /// <summary>pxd support: report a problem, ask a question or suggest an idea, and follow the ticket it opens.</summary>
+    public const string Feedback = "https://pxdtek.com/support";
     public const string StoreUpdates = "ms-windows-store://downloadsandupdates";
 
     public static Version Version => pxdUpdate.ThisVersion();
