@@ -1337,13 +1337,16 @@ public static class SelfTest
         src.Dispose();
 
         // Each mode keeps its own spot: writing mode goes to where it was last, normal mode comes back to its own.
+        // Writing mode's spot is near the right of this screen, so it stays on screen however small the screen is
+        // (a spot off screen is rightly moved back, which isn't what this checks).
+        var fx = Math.Max(600, Math.Floor(SystemParameters.WorkArea.Right) - 380);
         File.WriteAllText(Path.Combine(AppPaths.DataDir, "windows.json"),
-            """{"main":{"X":100,"Y":80,"Width":1200,"Height":800,"Maximized":false},"main-focus":{"X":1500,"Y":120,"Width":360,"Height":520,"Maximized":false}}""");
+            $$$"""{"main":{"X":100,"Y":80,"Width":1200,"Height":800,"Maximized":false},"main-focus":{"X":{{{fx}}},"Y":120,"Width":360,"Height":520,"Maximized":false}}""");
         settings.Focus = false;
         var pw = new MainWindow(store, settings);
         Ok(pw.Left == 100 && pw.Width == 1200, "opens at normal mode's spot");
         pw.View.ToggleFocus();
-        Ok(pw.Left == 1500 && pw.Top == 120 && pw.Width == 360 && pw.Height == 520 && pw.MinWidth == 300, $"writing mode goes to its own spot ({pw.Left},{pw.Top} {pw.Width}x{pw.Height})");
+        Ok(pw.Left == fx && pw.Top == 120 && pw.Width == 360 && pw.Height == 520 && pw.MinWidth == 300, $"writing mode goes to its own spot ({pw.Left},{pw.Top} {pw.Width}x{pw.Height})");
         pw.TogglePin();
         Ok(pw.Topmost && settings.PinOnTop, "the pin keeps writing mode on top");
         pw.View.ToggleFocus();
@@ -1358,7 +1361,7 @@ public static class SelfTest
         pw.Close();
         settings.Focus = true;
         var pw2 = new MainWindow(store, settings);
-        Ok(pw2.Left == 1500 && pw2.Width == 360, "closed in writing mode, it opens at writing mode's spot");
+        Ok(pw2.Left == fx && pw2.Width == 360, "closed in writing mode, it opens at writing mode's spot");
         pw2.Sync.Dispose();
         pw2.Close();
         settings.Focus = false;
