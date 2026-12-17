@@ -1,10 +1,17 @@
 # pxd Notepad privacy policy
 
-_Last updated: 30 November 2026_
+_Last updated: 16 December 2026_
 
 pxd Notepad is a notes app for Windows, made by pxd (pxdtek.com).
 
-- **Collected: nothing.** No account, analytics, tracking or ads.
+- **Collected: nothing on its own.** No account, analytics, tracking or ads. The only thing it sends about you is a
+  message you choose to send with Send feedback (below).
+- **Send feedback (only when you use it):** pressing Send in Settings › About › Send feedback sends pxd support at
+  pxdtek.com what you wrote, your name and email if you filled them in, the app's version, your Windows version and a
+  random number made on your PC that groups your own tickets. Diagnostic info (app version, Windows, theme, font and
+  whether sync is on; never your notes or keys) goes too only if you leave that box ticked, and you can read it first.
+  Your internet address is used to stop abuse. It's kept to answer you and isn't shared or sold; to have a ticket
+  deleted, ask on its page.
 - **Kept on your PC:** your notes, pictures and tags, and your settings. The Microsoft Store version keeps them in the
   folder `pxd Notepad` in your user folder, and leaves them there if you uninstall it. The version from GitHub keeps
   them in `%APPDATA%\pxdNotepad`. The first time the Store version starts, it copies the GitHub version's notes if there
